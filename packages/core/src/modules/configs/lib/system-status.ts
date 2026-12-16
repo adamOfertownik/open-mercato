@@ -62,45 +62,137 @@ const CATEGORY_METADATA: Record<
 const SYSTEM_STATUS_DOC_BASE = 'https://docs.openmercato.com/docs/framework/operations/system-status'
 const DEFAULT_SQLITE_CACHE_PATH = './.mercato/cache/cache.db'
 
+const FULLY_MASKED_CONNECTION_VALUE = '********'
+const URL_SCHEME_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//
+const CONNINFO_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
+const DISPLAYABLE_URL_HOST_PATTERN = /^[A-Za-z0-9._~%,:[\]-]*$/
+// Allowlist, not denylist: any other parameter (password, sslpassword, passfile, sslkey, options, ...) may carry a secret.
+const DISPLAYABLE_CONNECTION_PARAMS = new Set([
+  'host',
+  'hostaddr',
+  'port',
+  'dbname',
+  'sslmode',
+  'connect_timeout',
+  'target_session_attrs',
+  'application_name',
+])
+
+function filterDisplayableQuery(query: string): string {
+  const source = new URLSearchParams(query)
+  const kept = new URLSearchParams()
+  for (const [key, value] of source) {
+    if (DISPLAYABLE_CONNECTION_PARAMS.has(key)) kept.append(key, value)
+  }
+  const serialized = kept.toString()
+  return serialized ? `?${serialized}` : ''
+}
+
+function buildDisplayableUrl(scheme: string, remainder: string): string | null {
+  let parsed: URL
+  try {
+    parsed = new URL(`${scheme}${remainder}`)
+  } catch {
+    return null
+  }
+  if (!DISPLAYABLE_URL_HOST_PATTERN.test(parsed.host) || parsed.pathname.includes('@')) return null
+  return `${scheme}${parsed.host}${parsed.pathname}${filterDisplayableQuery(parsed.search)}`
+}
+
+function maskUrlConnectionString(value: string): string {
+  const schemeEnd = value.indexOf('://') + 3
+  const scheme = value.slice(0, schemeEnd)
+  const rest = value.slice(schemeEnd)
+
+  // libpq ends userinfo at the last '@' before the first '/', even across '?' or '#'; strip at least that much.
+  const slashIndex = rest.indexOf('/')
+  const authority = slashIndex >= 0 ? rest.slice(0, slashIndex) : rest
+  const withoutUserInfo = rest.slice(authority.lastIndexOf('@') + 1)
+
+  return (
+    buildDisplayableUrl(scheme, withoutUserInfo) ??
+    buildDisplayableUrl(scheme, rest.slice(rest.lastIndexOf('@') + 1)) ??
+    FULLY_MASKED_CONNECTION_VALUE
+  )
+}
+
+function parseKeywordConnectionString(value: string): Array<[string, string]> | null {
+  const pairs: Array<[string, string]> = []
+  let index = 0
+  const isSpace = (char: string | undefined) => char !== undefined && /\s/.test(char)
+  const skipSpaces = () => {
+    while (isSpace(value[index])) index += 1
+  }
+
+  skipSpaces()
+  while (index < value.length) {
+    const keyStart = index
+    while (index < value.length && value[index] !== '=' && !isSpace(value[index])) index += 1
+    const key = value.slice(keyStart, index)
+    skipSpaces()
+    if (value[index] !== '=' || !CONNINFO_KEY_PATTERN.test(key)) return null
+    index += 1
+    skipSpaces()
+
+    let parsedValue = ''
+    if (value[index] === "'") {
+      index += 1
+      let closed = false
+      while (index < value.length) {
+        const char = value[index]
+        if (char === '\\' && index + 1 < value.length) {
+          parsedValue += value[index + 1]
+          index += 2
+          continue
+        }
+        if (char === "'") {
+          closed = true
+          index += 1
+          break
+        }
+        parsedValue += char
+        index += 1
+      }
+      if (!closed) return null
+    } else {
+      while (index < value.length && !isSpace(value[index])) {
+        if (value[index] === '\\' && index + 1 < value.length) {
+          parsedValue += value[index + 1]
+          index += 2
+          continue
+        }
+        parsedValue += value[index]
+        index += 1
+      }
+    }
+
+    pairs.push([key, parsedValue])
+    skipSpaces()
+  }
+
+  return pairs.length > 0 ? pairs : null
+}
+
+function formatKeywordValue(value: string): string {
+  if (value && !/[\s'\\]/.test(value)) return value
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
+}
+
+function maskKeywordConnectionString(value: string): string {
+  const pairs = parseKeywordConnectionString(value)
+  if (!pairs) return FULLY_MASKED_CONNECTION_VALUE
+  const kept = pairs.filter(([key]) => DISPLAYABLE_CONNECTION_PARAMS.has(key))
+  if (kept.length === 0) return FULLY_MASKED_CONNECTION_VALUE
+  return kept.map(([key, entry]) => `${key}=${formatKeywordValue(entry)}`).join(' ')
+}
+
 function maskConnectionCredentials(raw: string | undefined): string | undefined {
   if (typeof raw !== 'string') return raw
   const trimmed = raw.trim()
   if (!trimmed) return trimmed
 
-  const maskAuthorityLikeCredentials = (value: string): string => {
-    const schemeIndex = value.indexOf('://')
-    if (schemeIndex < 0) return value
-
-    const userInfoStart = schemeIndex + 3
-    const queryIndex = value.indexOf('?', userInfoStart)
-    const fragmentIndex = value.indexOf('#', userInfoStart)
-    const searchEnd =
-      queryIndex >= 0 && fragmentIndex >= 0
-        ? Math.min(queryIndex, fragmentIndex)
-        : queryIndex >= 0
-          ? queryIndex
-          : fragmentIndex >= 0
-            ? fragmentIndex
-            : value.length
-
-    const authorityLikeSegment = value.slice(userInfoStart, searchEnd)
-    const lastAtIndex = authorityLikeSegment.lastIndexOf('@')
-    if (lastAtIndex < 0) return value
-
-    return `${value.slice(0, userInfoStart)}${authorityLikeSegment.slice(lastAtIndex + 1)}${value.slice(searchEnd)}`
-  }
-
-  try {
-    const parsed = new URL(trimmed)
-    if (!parsed.username && !parsed.password) {
-      return trimmed
-    }
-    parsed.username = ''
-    parsed.password = ''
-    return parsed.toString()
-  } catch {
-    return maskAuthorityLikeCredentials(trimmed)
-  }
+  if (URL_SCHEME_PATTERN.test(trimmed)) return maskUrlConnectionString(trimmed)
+  return maskKeywordConnectionString(trimmed)
 }
 
 export const SYSTEM_STATUS_VARIABLES: SystemStatusVariableDefinition[] = [
