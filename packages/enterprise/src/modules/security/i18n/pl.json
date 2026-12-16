@@ -276,6 +276,7 @@
   "security.api.errors.sudoMfaRequiredButUnavailable": "Ten cel sudo wymaga MFA, ale nie skonfigurowano żadnych metod MFA.",
   "security.api.errors.sudoOrganizationScopeRequiresTenant": "Konfiguracja sudo w zakresie organizacji wymaga tenantu.",
   "security.api.errors.sudoProtectionNotConfigured": "Ochrona sudo nie jest skonfigurowana dla tego celu.",
+  "security.api.errors.sudoChallengeTargetMismatch": "To wyzwanie sudo nie pasuje do żądanego celu.",
   "security.api.errors.sudoRequestFailed": "Nie udało się przetworzyć żądania sudo.",
   "security.api.errors.sudoRequiredForTarget": "Uwierzytelnienie sudo jest wymagane dla: {target}",
   "security.api.errors.sudoSessionDoesNotRequireMfa": "Ta sesja sudo nie wymaga MFA.",

@@ -276,6 +276,7 @@
   "security.api.errors.sudoMfaRequiredButUnavailable": "Este objetivo sudo requiere MFA, pero no hay métodos MFA configurados.",
   "security.api.errors.sudoOrganizationScopeRequiresTenant": "Una configuración sudo con alcance de organización requiere un tenant.",
   "security.api.errors.sudoProtectionNotConfigured": "La protección sudo no está configurada para este objetivo.",
+  "security.api.errors.sudoChallengeTargetMismatch": "Este desafío sudo no coincide con el objetivo solicitado.",
   "security.api.errors.sudoRequestFailed": "No se pudo procesar la solicitud sudo.",
   "security.api.errors.sudoRequiredForTarget": "Se requiere autenticación sudo para: {target}",
   "security.api.errors.sudoSessionDoesNotRequireMfa": "Esta sesión sudo no requiere MFA.",

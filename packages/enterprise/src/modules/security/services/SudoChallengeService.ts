@@ -191,6 +191,7 @@ export class SudoChallengeService {
       tenantId: user.tenantId,
       sessionToken,
       challengeMethod: method,
+      targetIdentifier,
       expiresAt,
       createdAt: new Date(),
     })
@@ -256,15 +257,26 @@ export class SudoChallengeService {
       throw new SudoChallengeServiceError('User not found', 404)
     }
 
+    const targetIdentifier = session.targetIdentifier
+    if (!targetIdentifier || targetIdentifier !== options.targetIdentifier) {
+      throw new SudoChallengeServiceError('Sudo challenge does not match this target', 403)
+    }
+
     const scopeTenantId = options.tenantId !== undefined ? options.tenantId : user.tenantId
     const scopeOrganizationId = options.organizationId !== undefined ? options.organizationId : user.organizationId
     const protection = await this.isProtected(
-      options.targetIdentifier,
+      targetIdentifier,
       scopeTenantId,
       scopeOrganizationId,
     )
     if (!protection.protected || !protection.config) {
       throw new SudoChallengeServiceError('Sudo protection is not configured for this target', 404)
+    }
+
+    const userMethods = await this.mfaService.getUserMethods(session.userId)
+    const requiredMethod = this.resolveChallengeMethod(protection.config.challengeMethod, userMethods.length)
+    if (session.challengeMethod !== requiredMethod) {
+      throw new SudoChallengeServiceError('Sudo challenge does not match this target', 403)
     }
 
     let verified = false
@@ -288,7 +300,7 @@ export class SudoChallengeService {
         userId: session.userId,
         tenantId: user.tenantId,
         organizationId: user.organizationId,
-        targetIdentifier: options.targetIdentifier,
+        targetIdentifier,
         method: methodUsed,
       })
       throw new SudoChallengeServiceError('Unable to verify sudo challenge', 401)
@@ -301,7 +313,7 @@ export class SudoChallengeService {
       sub: session.userId,
       tid: scopeTenantId,
       oid: scopeOrganizationId,
-      tgt: options.targetIdentifier,
+      tgt: targetIdentifier,
       exp: expiresAt.getTime(),
     })
 
@@ -314,7 +326,7 @@ export class SudoChallengeService {
       userId: session.userId,
       tenantId: scopeTenantId,
       organizationId: scopeOrganizationId,
-      targetIdentifier: options.targetIdentifier,
+      targetIdentifier,
       method: methodUsed,
       expiresAt: expiresAt.toISOString(),
     })

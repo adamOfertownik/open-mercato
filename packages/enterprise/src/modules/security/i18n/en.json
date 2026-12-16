@@ -276,6 +276,7 @@
   "security.api.errors.sudoMfaRequiredButUnavailable": "This sudo target requires MFA, but no MFA methods are configured.",
   "security.api.errors.sudoOrganizationScopeRequiresTenant": "An organization-scoped sudo configuration requires a tenant.",
   "security.api.errors.sudoProtectionNotConfigured": "Sudo protection is not configured for this target.",
+  "security.api.errors.sudoChallengeTargetMismatch": "This sudo challenge does not match the requested target.",
   "security.api.errors.sudoRequestFailed": "Failed to process sudo request.",
   "security.api.errors.sudoRequiredForTarget": "Sudo authentication is required for: {target}",
   "security.api.errors.sudoSessionDoesNotRequireMfa": "This sudo session does not require MFA.",

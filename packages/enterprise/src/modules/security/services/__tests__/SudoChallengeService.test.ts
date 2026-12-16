@@ -35,6 +35,7 @@ type SessionRecord = {
   tenantId: string
   sessionToken: string
   challengeMethod: string
+  targetIdentifier: string | null
   expiresAt: Date
   createdAt: Date
 }
@@ -65,7 +66,7 @@ function createServiceContext(
   const em = {
     create: jest.fn((entity: unknown, data: Record<string, unknown>) => {
       if (entity === expect.anything()) return data
-      if ('targetIdentifier' in data) {
+      if (entity === SudoChallengeConfig) {
         return {
           id: data.id ?? `config-${configs.length + 1}`,
           tenantId: (data.tenantId as string | null | undefined) ?? null,
@@ -89,13 +90,14 @@ function createServiceContext(
         tenantId: String(data.tenantId),
         sessionToken: String(data.sessionToken),
         challengeMethod: String(data.challengeMethod),
+        targetIdentifier: (data.targetIdentifier as string | null | undefined) ?? null,
         expiresAt: data.expiresAt as Date,
         createdAt: (data.createdAt as Date | undefined) ?? new Date(),
       }
     }),
     persist: jest.fn((record: ConfigRecord | SessionRecord) => {
-      if ('targetIdentifier' in record) configs.push(record)
-      else sessions.push(record)
+      if ('sessionToken' in record) sessions.push(record)
+      else configs.push(record)
     }),
     flush: jest.fn().mockResolvedValue(undefined),
     find: jest.fn(async (entity: unknown, query: Record<string, unknown>) => {
@@ -228,7 +230,7 @@ describe('SudoChallengeService', () => {
 
   test('verifies an MFA sudo challenge and validates the signed token', async () => {
     const { service, sessions, mfaService, mfaVerificationService } = createServiceContext()
-    mfaService.getUserMethods.mockResolvedValueOnce([{ id: 'method-1' }])
+    mfaService.getUserMethods.mockResolvedValue([{ id: 'method-1' }])
 
     const initiated = await service.initiate('user-1', 'security.sudo.manage', {
       tenantId: 'tenant-1',
@@ -256,7 +258,7 @@ describe('SudoChallengeService', () => {
 
   test('signs sudo tokens with the active request scope when it differs from the stored user scope', async () => {
     const { service, mfaService } = createServiceContext()
-    mfaService.getUserMethods.mockResolvedValueOnce([{ id: 'method-1' }])
+    mfaService.getUserMethods.mockResolvedValue([{ id: 'method-1' }])
 
     const initiated = await service.initiate('user-1', 'security.sudo.manage', {
       tenantId: 'tenant-override',
@@ -290,7 +292,7 @@ describe('SudoChallengeService', () => {
 
   test('preserves explicit null request scope when signing sudo tokens', async () => {
     const { service, mfaService } = createServiceContext()
-    mfaService.getUserMethods.mockResolvedValueOnce([{ id: 'method-1' }])
+    mfaService.getUserMethods.mockResolvedValue([{ id: 'method-1' }])
 
     const initiated = await service.initiate('user-1', 'security.sudo.manage', {
       tenantId: null,
@@ -322,6 +324,96 @@ describe('SudoChallengeService', () => {
     })).resolves.toBe(false)
   })
 
+  test('binds the sudo session to the target it was initiated for', async () => {
+    const { service, sessions, passwordService, mfaService } = createServiceContext()
+    mfaService.getUserMethods.mockResolvedValue([{ id: 'method-1' }])
+    await service.createConfig({
+      tenantId: 'tenant-1',
+      organizationId: null,
+      targetIdentifier: 'security.custom.password',
+      isEnabled: true,
+      ttlSeconds: 300,
+      challengeMethod: ChallengeMethod.PASSWORD,
+    }, 'user-1')
+
+    const initiated = await service.initiate('user-1', 'security.custom.password', {
+      tenantId: 'tenant-1',
+      organizationId: 'org-1',
+    })
+    expect(initiated.method).toBe('password')
+    expect(sessions[0].targetIdentifier).toBe('security.custom.password')
+
+    await expect(service.verify(
+      initiated.sessionId!,
+      'password',
+      { password: 'placeholder-password' },
+      {
+        expectedUserId: 'user-1',
+        tenantId: 'tenant-1',
+        organizationId: 'org-1',
+        targetIdentifier: 'security.sudo.manage',
+      },
+    )).rejects.toMatchObject({ statusCode: 403 })
+    expect(passwordService.verifyPassword).not.toHaveBeenCalled()
+
+    const verified = await service.verify(
+      initiated.sessionId!,
+      'password',
+      { password: 'placeholder-password' },
+      {
+        expectedUserId: 'user-1',
+        tenantId: 'tenant-1',
+        organizationId: 'org-1',
+        targetIdentifier: 'security.custom.password',
+      },
+    )
+    await expect(service.validateToken(verified.sudoToken, 'security.custom.password', {
+      expectedUserId: 'user-1',
+      tenantId: 'tenant-1',
+      organizationId: 'org-1',
+    })).resolves.toBe(true)
+    await expect(service.validateToken(verified.sudoToken, 'security.sudo.manage', {
+      expectedUserId: 'user-1',
+      tenantId: 'tenant-1',
+      organizationId: 'org-1',
+    })).resolves.toBe(false)
+  })
+
+  test('refuses to verify when the session method no longer matches the target configuration', async () => {
+    const { service, configs, passwordService, mfaService } = createServiceContext()
+    await service.createConfig({
+      tenantId: 'tenant-1',
+      organizationId: null,
+      targetIdentifier: 'security.custom.password',
+      isEnabled: true,
+      ttlSeconds: 300,
+      challengeMethod: ChallengeMethod.PASSWORD,
+    }, 'user-1')
+
+    const initiated = await service.initiate('user-1', 'security.custom.password', {
+      tenantId: 'tenant-1',
+      organizationId: 'org-1',
+    })
+    expect(initiated.method).toBe('password')
+
+    const config = configs.find((item) => item.targetIdentifier === 'security.custom.password')!
+    config.challengeMethod = ChallengeMethod.MFA
+    mfaService.getUserMethods.mockResolvedValue([{ id: 'method-1' }])
+
+    await expect(service.verify(
+      initiated.sessionId!,
+      'password',
+      { password: 'placeholder-password' },
+      {
+        expectedUserId: 'user-1',
+        tenantId: 'tenant-1',
+        organizationId: 'org-1',
+        targetIdentifier: 'security.custom.password',
+      },
+    )).rejects.toMatchObject({ statusCode: 403 })
+    expect(passwordService.verifyPassword).not.toHaveBeenCalled()
+  })
+
   test('falls back to password when MFA emergency bypass is enabled', async () => {
     const { service, mfaService, mfaVerificationService } = createServiceContext({
       ...defaultSecurityModuleConfig,
@@ -330,7 +422,7 @@ describe('SudoChallengeService', () => {
         emergencyBypass: true,
       },
     })
-    mfaService.getUserMethods.mockResolvedValueOnce([{ id: 'method-1' }])
+    mfaService.getUserMethods.mockResolvedValue([{ id: 'method-1' }])
 
     const result = await service.initiate('user-1', 'security.sudo.manage', {
       tenantId: 'tenant-1',
@@ -482,6 +574,7 @@ describe('SudoChallengeService', () => {
         tenantId: 'tenant-1',
         sessionToken: token,
         challengeMethod: 'password',
+        targetIdentifier: 'security.sudo.manage',
         expiresAt: new Date(Date.now() + 60_000),
         createdAt: new Date(),
       })
@@ -571,7 +664,7 @@ describe('SudoChallengeService', () => {
     })
 
     async function initiateMfaChallenge(service: SudoChallengeService, mfaService: { getUserMethods: jest.Mock }) {
-      mfaService.getUserMethods.mockResolvedValueOnce([{ id: 'method-1' }])
+      mfaService.getUserMethods.mockResolvedValue([{ id: 'method-1' }])
       return service.initiate('user-1', 'security.sudo.manage', {
         tenantId: 'tenant-1',
         organizationId: 'org-1',
