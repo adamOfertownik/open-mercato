@@ -6,6 +6,7 @@ import { CrudHttpError, isCrudHttpError } from '@open-mercato/shared/lib/crud/er
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
 import { resolveOrganizationScopeForRequest } from '@open-mercato/core/modules/directory/utils/organizationScope'
+import { hasEmptyOrganizationScope } from '../../../lib/interactionRequestContext'
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { findWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
@@ -82,6 +83,9 @@ export async function GET(req: Request) {
       : auth.orgId
         ? [auth.orgId]
         : []
+    if (hasEmptyOrganizationScope(scope, organizationIds)) {
+      return NextResponse.json({ ok: true, result: { hasConflicts: false, conflicts: [] } })
+    }
 
     const offsetMinutes = query.timezoneOffsetMinutes ?? 0
     const offsetSign = offsetMinutes >= 0 ? '+' : '-'

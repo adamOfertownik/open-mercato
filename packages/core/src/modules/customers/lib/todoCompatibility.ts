@@ -380,7 +380,8 @@ export async function listLegacyTodoRows(
   options?: { limit?: number | null },
 ): Promise<CustomerTodoRow[]> {
   const where: Record<string, unknown> = { tenantId }
-  if (organizationIds && organizationIds.length > 0) {
+  if (organizationIds) {
+    if (organizationIds.length === 0) return []
     where.organizationId = { $in: organizationIds }
   }
   if (entityId) {
@@ -434,7 +435,8 @@ export async function listCanonicalTodoRows(
   if (!options?.includeDeleted) {
     where.deletedAt = null
   }
-  if (organizationIds && organizationIds.length > 0) {
+  if (organizationIds) {
+    if (organizationIds.length === 0) return { items: [], bridgeIds: new Set(), total: 0 }
     where.organizationId = { $in: organizationIds }
   }
   if (options?.entityId) {
