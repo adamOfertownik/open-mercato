@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import { findOneWithDecryption, findWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { User } from '../../auth/data/entities'
 import { Message, MessageRecipient } from '../data/entities'
+import { isRecipientVisibleToActor } from './recipientVisibility'
 
 const FORWARD_MARKER = '---------- Forwarded message ----------'
 const MAX_FORWARD_BODY_LENGTH = 50_000
@@ -177,12 +178,17 @@ export async function buildForwardPreviewFromThreadSlice(
   const allMessageIds = threadSlice.map((item) => item.id)
   const allSenderIds = Array.from(new Set(threadSlice.map((item) => item.senderUserId)))
 
-  const recipients = allMessageIds.length > 0
+  const senderByMessageId = new Map(threadSlice.map((item) => [item.id, item.senderUserId]))
+  const recipients = (allMessageIds.length > 0
     ? await em.find(MessageRecipient, {
       messageId: { $in: allMessageIds },
       deletedAt: null,
     })
     : []
+  ).filter((recipient) => {
+    const senderUserId = senderByMessageId.get(recipient.messageId)
+    return senderUserId !== undefined && isRecipientVisibleToActor(recipient, senderUserId, scope.userId)
+  })
 
   const allRecipientUserIds = Array.from(new Set(recipients.map((item) => item.recipientUserId)))
   const allUserIds = Array.from(new Set([...allSenderIds, ...allRecipientUserIds]))
