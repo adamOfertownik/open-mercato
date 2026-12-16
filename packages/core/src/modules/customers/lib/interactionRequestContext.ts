@@ -2,8 +2,11 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
 import type { CommandRuntimeContext } from '@open-mercato/shared/lib/commands'
-import { resolveOrganizationScopeForRequest } from '@open-mercato/core/modules/directory/utils/organizationScope'
-import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
+import {
+  resolveOrganizationScopeForRequest,
+  type OrganizationScope,
+} from '@open-mercato/core/modules/directory/utils/organizationScope'
+import { CrudHttpError, forbidden } from '@open-mercato/shared/lib/crud/errors'
 
 type AuthContext = NonNullable<Awaited<ReturnType<typeof getAuthFromRequest>>>
 type AuthContextWithTenant = AuthContext & { tenantId: string }
@@ -27,6 +30,19 @@ export function resolveAuthActorId(
   return 'system'
 }
 
+// `null` means the caller is unrestricted. An empty `filterIds` means the caller
+// may read no organization at all, so it must never degrade into "no filter".
+export function resolveReadableOrganizationIds(
+  scope: OrganizationScope | null | undefined,
+  auth: { orgId?: string | null },
+): string[] | null {
+  if (Array.isArray(scope?.filterIds)) {
+    if (scope.filterIds.length === 0) throw forbidden()
+    return scope.filterIds
+  }
+  return auth.orgId ? [auth.orgId] : null
+}
+
 export async function resolveCustomersRequestContext(request: Request): Promise<CustomersRequestContext> {
   const container = await createRequestContainer()
   const auth = await getAuthFromRequest(request)
@@ -36,7 +52,7 @@ export async function resolveCustomersRequestContext(request: Request): Promise<
 
   const scope = await resolveOrganizationScopeForRequest({ container, auth, request })
   const selectedOrganizationId = scope?.selectedId ?? auth.orgId ?? null
-  const organizationIds = scope?.filterIds ?? (auth.orgId ? [auth.orgId] : null)
+  const organizationIds = resolveReadableOrganizationIds(scope, auth)
 
   return {
     container,
