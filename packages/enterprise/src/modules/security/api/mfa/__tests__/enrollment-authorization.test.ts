@@ -20,7 +20,12 @@ function buildContext(options: {
   compliance?: { compliant: boolean; enforced: boolean } | Error
   hasManageFeature?: boolean
   tenantId?: string | null
+  mfaPending?: boolean
+  activeMethodCount?: number
 } = {}): AuthorizationContext {
+  const mfaService = {
+    getUserMethods: async () => Array.from({ length: options.activeMethodCount ?? 0 }, (_, index) => ({ id: `method-${index}` })),
+  }
   const rbacService = {
     userHasAllFeatures: async () => options.hasManageFeature ?? false,
   }
@@ -34,6 +39,7 @@ function buildContext(options: {
     resolve<T>(name: string): T {
       if (name === 'rbacService') return rbacService as T
       if (name === 'mfaEnforcementService') return enforcementService as T
+      if (name === 'mfaService') return mfaService as T
       throw new Error(`[internal] Unexpected test service: ${name}`)
     },
   } as unknown as MfaRequestContext['container']
@@ -44,6 +50,7 @@ function buildContext(options: {
       tenantId: options.tenantId === undefined ? 'tenant-1' : options.tenantId,
       orgId: 'org-1',
       roles: ['employee'],
+      ...(options.mfaPending ? { mfa_pending: true } : {}),
     },
     container,
   }
@@ -78,6 +85,23 @@ describe('authorizeMfaEnrollmentMutation', () => {
       'Unable to verify compelled MFA enrollment authorization; allowing enrollment recovery path',
       { err: expect.any(Error) },
     )
+  })
+
+  test('denies enrollment while login is pending MFA and the user already has a factor', async () => {
+    const response = await authorizeMfaEnrollmentMutation(buildContext({
+      hasManageFeature: true,
+      mfaPending: true,
+      activeMethodCount: 1,
+    }))
+    expect(response?.status).toBe(403)
+  })
+
+  test('allows first-factor enrollment while login is pending MFA', async () => {
+    await expect(authorizeMfaEnrollmentMutation(buildContext({
+      hasManageFeature: true,
+      mfaPending: true,
+      activeMethodCount: 0,
+    }))).resolves.toBeNull()
   })
 
   test.each([null, ''] as const)(

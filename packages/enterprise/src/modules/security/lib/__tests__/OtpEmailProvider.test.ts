@@ -24,13 +24,51 @@ describe('OtpEmailProvider', () => {
     process.env.OM_TEST_MODE = originalTestMode
   })
 
-  test('creates setup and confirms metadata', async () => {
+  test('sends a setup code and confirms metadata only with that code', async () => {
     const provider = new OtpEmailProvider()
     const setup = await provider.setup('user-1', { email: 'user@example.com', label: 'Work email' })
+    const code = setup.clientData.code
+    expect(typeof code).toBe('string')
+    expect(mockedSendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'user@example.com' }))
 
-    const confirmation = await provider.confirmSetup('user-1', setup.setupId, {})
+    const confirmation = await provider.confirmSetup('user-1', setup.setupId, { code })
     expect(confirmation.metadata.email).toBe('user@example.com')
     expect(confirmation.metadata.label).toBe('Work email')
+  })
+
+  test('refuses setup confirmation without the mailed code', async () => {
+    const provider = new OtpEmailProvider()
+    const setup = await provider.setup('user-1', { email: 'user@example.com' })
+    const wrongCode = setup.clientData.code === '000000' ? '111111' : '000000'
+
+    await expect(provider.confirmSetup('user-1', setup.setupId, {})).rejects.toThrow('Invalid Email OTP code')
+    await expect(provider.confirmSetup('user-1', setup.setupId, { code: wrongCode }))
+      .rejects.toThrow('Invalid Email OTP code')
+  })
+
+  test('ignores a confirmation address that did not receive the code', async () => {
+    const provider = new OtpEmailProvider()
+    const setup = await provider.setup('user-1', { email: 'user@example.com' })
+
+    const confirmation = await provider.confirmSetup('user-1', setup.setupId, {
+      code: setup.clientData.code,
+      email: 'other@example.com',
+    })
+    expect(confirmation.metadata.email).toBe('user@example.com')
+  })
+
+  test('discards the setup session after repeated wrong codes', async () => {
+    const provider = new OtpEmailProvider()
+    const setup = await provider.setup('user-1', { email: 'user@example.com' })
+    const code = setup.clientData.code
+    const wrongCode = code === '000000' ? '111111' : '000000'
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await expect(provider.confirmSetup('user-1', setup.setupId, { code: wrongCode }))
+        .rejects.toThrow('Invalid Email OTP code')
+    }
+    await expect(provider.confirmSetup('user-1', setup.setupId, { code }))
+      .rejects.toThrow('Email OTP setup session not found')
   })
 
   test('prepares and verifies OTP code challenge', async () => {
