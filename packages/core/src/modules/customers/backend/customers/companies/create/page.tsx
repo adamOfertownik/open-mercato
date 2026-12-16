@@ -8,6 +8,7 @@ import { createCrud } from '@open-mercato/ui/backend/utils/crud'
 import { createCrudFormError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { E } from '#generated/entities.ids.generated'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
+import { sanitizeBackofficeReturnTo } from '@open-mercato/shared/lib/navigation/returnTo'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { useOrganizationScopeDetail } from '@open-mercato/shared/lib/frontend/useOrganizationScope'
 import {
@@ -27,7 +28,7 @@ export default function CreateCompanyPage() {
   const formSchema = React.useMemo(() => createCompanyFormSchema(), [])
   const fields = React.useMemo(() => createCompanyFormFields(t), [t])
   const groups = React.useMemo(() => createCompanyFormGroups(t), [t])
-  const returnTo = searchParams.get('returnTo')
+  const returnTo = sanitizeBackofficeReturnTo(searchParams.get('returnTo'))
 
   return (
     <Page>
