@@ -9,6 +9,7 @@ import { createCrudFormError } from '@open-mercato/ui/backend/utils/serverErrors
 import { E } from '#generated/entities.ids.generated'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { useOrganizationScopeDetail } from '@open-mercato/shared/lib/frontend/useOrganizationScope'
+import { resolveBackendReturnTo } from '@open-mercato/shared/lib/navigation/returnTo'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import {
   buildPersonPayload,
@@ -27,7 +28,7 @@ export default function CreatePersonPage() {
   const formSchema = React.useMemo(() => createPersonFormSchema(), [])
   const fields = React.useMemo(() => createPersonFormFields(t), [t])
   const groups = React.useMemo(() => createPersonFormGroups(t), [t])
-  const returnTo = searchParams.get('returnTo')
+  const returnTo = resolveBackendReturnTo(searchParams.get('returnTo'), '') || null
   const companyParam = searchParams.get('companyId')
   const companyEntityId = React.useMemo(() => {
     if (!companyParam) return undefined
