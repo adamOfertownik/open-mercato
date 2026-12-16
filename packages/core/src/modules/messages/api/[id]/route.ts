@@ -97,7 +97,13 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       }
     }),
   )
-  const allRecipients = await em.find(MessageRecipient, { messageId: params.id, deletedAt: null })
+  const allRecipients = (await em.find(MessageRecipient, { messageId: params.id, deletedAt: null }))
+    .filter((item) => (
+      isSender
+      || item.recipientUserId === scope.userId
+      || item.recipientType === 'to'
+      || item.recipientType === 'cc'
+    ))
 
   const threadMessages = await findWithDecryption(
     em,

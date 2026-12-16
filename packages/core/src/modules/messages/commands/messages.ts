@@ -710,7 +710,8 @@ const replyMessageCommand: CommandHandler<unknown, { id: string; externalEmail: 
     )
 
     if (recipientIds.size === 0) {
-      const originalRecipients = await em.find(MessageRecipient, { messageId: original.id, deletedAt: null })
+      const originalRecipients = (await em.find(MessageRecipient, { messageId: original.id, deletedAt: null }))
+        .filter((recipient) => recipient.recipientType === 'to' || recipient.recipientType === 'cc')
       if (input.replyAll) {
         if (original.senderUserId !== input.userId) recipientIds.add(original.senderUserId)
         for (const recipient of originalRecipients) {
