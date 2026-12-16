@@ -92,6 +92,19 @@ describe('PasskeyProvider', () => {
     expect(confirmation.metadata.counter).toBe(0)
   })
 
+  test('rejects a client-supplied credential and public key without a registration response', async () => {
+    const provider = new PasskeyProvider(defaultSecurityModuleConfig, TEST_SETUP_TOKEN_SECRET)
+    const setup = await provider.setup('user-1', { label: 'MacBook Touch ID' })
+    const challenge = (setup.clientData as { challenge?: string }).challenge
+
+    await expect(provider.confirmSetup('user-1', setup.setupId, {
+      credentialId: 'cred-attacker',
+      publicKey: 'AQIDBA',
+      challenge,
+    })).rejects.toThrow()
+    expect(verifyRegistrationResponseMock).not.toHaveBeenCalled()
+  })
+
   test('uses the user email as the default WebAuthn user name and display name', async () => {
     const provider = new PasskeyProvider(defaultSecurityModuleConfig, TEST_SETUP_TOKEN_SECRET)
     const resolvedPayload = provider.resolveSetupPayload?.(

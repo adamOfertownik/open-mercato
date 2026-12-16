@@ -59,6 +59,15 @@ describe('authorizeMfaEnrollmentMutation', () => {
       .resolves.toBeNull()
   })
 
+  test('denies a login that is still waiting on MFA, even with security.mfa.manage', async () => {
+    const context = buildContext({ hasManageFeature: true, compliance: { compliant: false, enforced: true } })
+    const response = await authorizeMfaEnrollmentMutation({
+      ...context,
+      auth: { ...context.auth, mfa_pending: true },
+    })
+    expect(response?.status).toBe(403)
+  })
+
   test('allows a tenant user compelled to enroll by an active policy', async () => {
     await expect(authorizeMfaEnrollmentMutation(buildContext({
       compliance: { compliant: false, enforced: true },

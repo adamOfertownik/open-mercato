@@ -61,9 +61,19 @@ export async function resolveMfaRequestContext(req: Request): Promise<MfaRequest
   }
 }
 
+export async function rejectPendingMfaSession(
+  context: Pick<MfaRequestContext, 'auth'>,
+): Promise<NextResponse | null> {
+  if (context.auth.mfa_pending === true) return securityApiError(403, 'Forbidden')
+  return null
+}
+
 export async function authorizeMfaEnrollmentMutation(
   context: Pick<MfaRequestContext, 'auth' | 'container'>,
 ): Promise<NextResponse | null> {
+  const pendingSessionError = await rejectPendingMfaSession(context)
+  if (pendingSessionError) return pendingSessionError
+
   const tenantId = typeof context.auth.tenantId === 'string' && context.auth.tenantId.trim().length > 0
     ? context.auth.tenantId.trim()
     : null
