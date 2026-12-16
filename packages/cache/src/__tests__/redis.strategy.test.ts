@@ -36,9 +36,17 @@ class FakeRedis {
     return this.values.has(key) ? 1 : 0
   }
 
-  async keys(pattern: string): Promise<string[]> {
+  /** Records each SCAN step's COUNT so tests can assert every walk is paged. */
+  scanCounts: number[] = []
+
+  async scan(cursor: string, _match: 'MATCH', pattern: string, _count: 'COUNT', count: number): Promise<[string, string[]]> {
+    this.scanCounts.push(count)
     const prefix = pattern.endsWith('*') ? pattern.slice(0, -1) : pattern
-    return [...this.values.keys()].filter((key) => key.startsWith(prefix))
+    const allKeys = [...this.values.keys(), ...this.sets.keys()]
+    const start = Number(cursor)
+    const end = start + count
+    const batch = allKeys.slice(start, end).filter((key) => key.startsWith(prefix))
+    return [end >= allKeys.length ? '0' : String(end), batch]
   }
 
   async smembers(key: string): Promise<string[]> {
@@ -102,7 +110,10 @@ class FakeRedis {
         return chain
       },
       del: (key: string) => {
-        ops.push(() => void this.values.delete(key))
+        ops.push(() => {
+          this.values.delete(key)
+          this.sets.delete(key)
+        })
         return chain
       },
       eval: (script: string, numKeys: number, ...args: (string | number)[]) => {
@@ -263,6 +274,31 @@ describe('redis strategy tag index', () => {
 
     for (let tag = 0; tag < tagCount; tag++) {
       expect(await currentRedis.smembers(`tag:tag-${tag}`)).toEqual([])
+    }
+  })
+
+  it('walks the keyspace in bounded SCAN steps instead of one blocking KEYS call', async () => {
+    const keyCount = 2500
+    for (let index = 0; index < keyCount; index++) {
+      currentRedis.values.set(`queue:job:${index}`, 'x')
+    }
+    await strategy.set('crud|customers', { ok: true }, { tags: ['tag-a'] })
+    await strategy.set('widget-data:w1', { ok: true }, { ttl: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+
+    currentRedis.scanCounts = []
+    expect(await strategy.keys('crud|*')).toEqual(['crud|customers'])
+    expect((await strategy.keys()).sort()).toEqual(['crud|customers', 'widget-data:w1'])
+    expect(await strategy.stats()).toEqual({ size: 2, expired: 1 })
+    expect(await strategy.cleanup?.()).toBe(1)
+    expect(await strategy.clear()).toBe(1)
+    expect(await strategy.keys()).toEqual([])
+    expect(currentRedis.sets.has('tag:tag-a')).toBe(false)
+    expect(currentRedis.values.size).toBe(keyCount)
+
+    expect(currentRedis.scanCounts.length).toBeGreaterThan(20)
+    for (const count of currentRedis.scanCounts) {
+      expect(count).toBeLessThanOrEqual(250)
     }
   })
 
