@@ -177,12 +177,20 @@ export async function buildForwardPreviewFromThreadSlice(
   const allMessageIds = threadSlice.map((item) => item.id)
   const allSenderIds = Array.from(new Set(threadSlice.map((item) => item.senderUserId)))
 
-  const recipients = allMessageIds.length > 0
+  const allRecipients = allMessageIds.length > 0
     ? await em.find(MessageRecipient, {
       messageId: { $in: allMessageIds },
       deletedAt: null,
     })
     : []
+
+  const senderByMessageId = new Map(threadSlice.map((item) => [item.id, item.senderUserId]))
+  const viewerId = scope.userId ?? null
+  const recipients = allRecipients.filter((recipient) => {
+    if (recipient.recipientType !== 'bcc') return true
+    if (!viewerId) return false
+    return recipient.recipientUserId === viewerId || senderByMessageId.get(recipient.messageId) === viewerId
+  })
 
   const allRecipientUserIds = Array.from(new Set(recipients.map((item) => item.recipientUserId)))
   const allUserIds = Array.from(new Set([...allSenderIds, ...allRecipientUserIds]))
@@ -206,19 +214,20 @@ export async function buildForwardPreviewFromThreadSlice(
 
   const body = threadSlice.map((item) => {
     const sender = userById.get(item.senderUserId)
-    const toRecipients = recipientsByMessageId.get(item.id) ?? []
-    const toLabel = toRecipients.length > 0
-      ? toRecipients
-        .map((recipient) => formatUserLabel(userById.get(recipient.recipientUserId), recipient.recipientUserId))
-        .join(', ')
-      : '-'
+    const messageRecipients = recipientsByMessageId.get(item.id) ?? []
+    const formatRecipients = (list: MessageRecipient[]) => list
+      .map((recipient) => formatUserLabel(userById.get(recipient.recipientUserId), recipient.recipientUserId))
+      .join(', ')
+    const toRecipients = messageRecipients.filter((recipient) => recipient.recipientType !== 'bcc')
+    const bccRecipients = messageRecipients.filter((recipient) => recipient.recipientType === 'bcc')
 
     return [
       FORWARD_MARKER,
       `From: ${formatUserLabel(sender, item.senderUserId)}`,
       `Date: ${formatDateLabel(item.sentAt ?? item.createdAt)}`,
       `Subject: ${normalizeSubject(item.subject)}`,
-      `To: ${toLabel}`,
+      `To: ${toRecipients.length > 0 ? formatRecipients(toRecipients) : '-'}`,
+      ...(bccRecipients.length > 0 ? [`Bcc: ${formatRecipients(bccRecipients)}`] : []),
       '',
       item.body ?? '',
     ].join('\n')
