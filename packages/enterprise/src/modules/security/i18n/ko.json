@@ -276,6 +276,7 @@
   "security.api.errors.sudoMfaRequiredButUnavailable": "이 sudo 대상은 MFA가 필요하지만 구성된 MFA 방법이 없습니다.",
   "security.api.errors.sudoOrganizationScopeRequiresTenant": "조직 범위의 sudo 구성에는 테넌트가 필요합니다.",
   "security.api.errors.sudoProtectionNotConfigured": "이 대상에 대해 sudo 보호가 구성되어 있지 않습니다.",
+  "security.api.errors.sudoChallengeTargetMismatch": "이 sudo 인증 요청은 요청한 대상과 일치하지 않습니다.",
   "security.api.errors.sudoRequestFailed": "Sudo 요청 처리에 실패했습니다.",
   "security.api.errors.sudoRequiredForTarget": "다음에는 sudo 인증이 필요합니다: {target}",
   "security.api.errors.sudoSessionDoesNotRequireMfa": "이 sudo 세션은 MFA가 필요하지 않습니다.",

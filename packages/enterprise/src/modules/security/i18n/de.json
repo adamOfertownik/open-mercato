@@ -276,6 +276,7 @@
   "security.api.errors.sudoMfaRequiredButUnavailable": "Dieses Sudo-Ziel erfordert MFA, aber es sind keine MFA-Methoden konfiguriert.",
   "security.api.errors.sudoOrganizationScopeRequiresTenant": "Eine organisationsbezogene Sudo-Konfiguration erfordert einen Tenant.",
   "security.api.errors.sudoProtectionNotConfigured": "Für dieses Ziel ist kein Sudo-Schutz konfiguriert.",
+  "security.api.errors.sudoChallengeTargetMismatch": "Diese Sudo-Anfrage passt nicht zum angeforderten Ziel.",
   "security.api.errors.sudoRequestFailed": "Die Sudo-Anfrage konnte nicht verarbeitet werden.",
   "security.api.errors.sudoRequiredForTarget": "Sudo-Authentifizierung ist erforderlich für: {target}",
   "security.api.errors.sudoSessionDoesNotRequireMfa": "Diese Sudo-Sitzung erfordert kein MFA.",

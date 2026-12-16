@@ -180,6 +180,9 @@ export class SudoSession {
   @Property({ name: 'challenge_method', type: 'text' })
   challengeMethod!: string
 
+  @Property({ name: 'target_identifier', type: 'text', nullable: true })
+  targetIdentifier?: string | null
+
   @Property({ name: 'expires_at', type: Date })
   expiresAt!: Date
 
