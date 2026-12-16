@@ -11,7 +11,7 @@ import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
 import { resolveOrganizationScopeForRequest } from '@open-mercato/core/modules/directory/utils/organizationScope'
-import { completeUserTask } from '../../../../lib/task-handler'
+import { completeUserTask, UserTaskError } from '../../../../lib/task-handler'
 import {
   workflowsTag,
   completeTaskRequestSchema as openApiCompleteTaskSchema,
@@ -112,6 +112,12 @@ export async function POST(
       formData,
       userId: auth.sub,
       comments,
+      access: {
+        roles: auth.roles ?? [],
+        isSuperAdmin: auth.isSuperAdmin === true,
+        tenantId,
+        organizationId,
+      },
     })
 
     // Fetch updated task
@@ -127,6 +133,10 @@ export async function POST(
     })
   } catch (error) {
     logger.error('Error completing user task', { err: error })
+
+    if (error instanceof UserTaskError && error.code === 'TASK_FORBIDDEN') {
+      return NextResponse.json({ error: error.message }, { status: 403 })
+    }
 
     // Handle specific error codes from task-handler
     if (error instanceof Error) {
@@ -177,6 +187,7 @@ export const openApi: OpenApiRouteDoc = {
       errors: [
         { status: 400, description: 'Invalid request body, validation failed, or missing context', schema: workflowErrorSchema },
         { status: 401, description: 'Unauthorized', schema: workflowErrorSchema },
+        { status: 403, description: 'Task is not assigned to the caller or the caller roles', schema: workflowErrorSchema },
         { status: 404, description: 'Task not found', schema: workflowErrorSchema },
         { status: 409, description: 'Task already completed', schema: workflowErrorSchema },
         { status: 500, description: 'Internal server error', schema: workflowErrorSchema },
