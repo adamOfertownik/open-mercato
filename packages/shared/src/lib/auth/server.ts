@@ -29,7 +29,10 @@ type CookieOverride = { applied: boolean; value: string | null }
 // NOT because the token is genuinely invalid. Callers MUST NOT clear the user's
 // session cookies for 'error'; doing so would log everyone out at once during a
 // shared infrastructure blip (issue #4176).
-type AuthResolutionStatus = 'authenticated' | 'missing' | 'invalid' | 'error'
+// 'mfa_pending' means a genuine first-factor token was presented outside the MFA
+// completion routes; it is unauthenticated but MUST NOT clear the cookie, or the
+// user could no longer finish the second factor.
+type AuthResolutionStatus = 'authenticated' | 'missing' | 'invalid' | 'error' | 'mfa_pending'
 type AuthResolution = {
   auth: AuthContext
   status: AuthResolutionStatus
@@ -74,6 +77,35 @@ function readTrustedAuthContext(request: Request): TrustedAuthContextEnvelope | 
   const candidate = envelope as TrustedAuthContextEnvelope
   if (!('auth' in candidate)) return null
   return candidate
+}
+
+// A token carrying `mfa_pending: true` proves only the first factor. It may be used
+// solely to finish the second factor; everywhere else it must not authenticate.
+export const MFA_PENDING_ALLOWED_API_PATHS: readonly string[] = Object.freeze([
+  '/api/security/mfa/prepare',
+  '/api/security/mfa/verify',
+  '/api/security/mfa/recovery',
+])
+
+export function isMfaPendingAuth(auth: AuthContext | null | undefined): boolean {
+  if (!auth) return false
+  return (auth as Record<string, unknown>).mfa_pending === true
+}
+
+export function isMfaPendingAllowedPath(pathname: string | null | undefined): boolean {
+  if (typeof pathname !== 'string' || pathname.length === 0) return false
+  const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
+  return MFA_PENDING_ALLOWED_API_PATHS.includes(normalized)
+}
+
+function readRequestPathname(req: Request): string | null {
+  const nextUrl = (req as { nextUrl?: { pathname?: unknown } }).nextUrl
+  if (nextUrl && typeof nextUrl.pathname === 'string') return nextUrl.pathname
+  try {
+    return new URL(req.url).pathname
+  } catch {
+    return null
+  }
 }
 
 function decodeCookieValue(raw: string | undefined): string | null {
@@ -315,6 +347,7 @@ export async function resolveAuthFromCookiesDetailed(): Promise<AuthResolution> 
     const payload = verifyJwt(token) as AuthContext
     if (!payload) return { auth: null, status: 'invalid' }
     if (payload.type === 'customer') return { auth: null, status: 'invalid' }
+    if (isMfaPendingAuth(payload)) return { auth: null, status: 'mfa_pending' }
     const canonicalAuth = await resolveCanonicalInteractiveAuthContext(payload)
     if (!canonicalAuth) return { auth: null, status: 'invalid' }
     const tenantCookie = cookieStore.get(TENANT_COOKIE_NAME)?.value
@@ -335,7 +368,11 @@ export async function getAuthFromCookies(): Promise<AuthContext> {
 
 export async function resolveAuthFromRequestDetailed(req: Request): Promise<AuthResolution> {
   const trusted = readTrustedAuthContext(req)
+  const mfaPendingAllowed = isMfaPendingAllowedPath(readRequestPathname(req))
   if (trusted) {
+    if (isMfaPendingAuth(trusted.auth) && !mfaPendingAllowed) {
+      return { auth: null, status: 'mfa_pending' }
+    }
     return {
       auth: trusted.auth,
       status: trusted.status ?? (trusted.auth ? 'authenticated' : 'missing'),
@@ -348,6 +385,7 @@ export async function resolveAuthFromRequestDetailed(req: Request): Promise<Auth
   let token: string | undefined
   let hadInvalidInteractiveToken = false
   let hadUnavailableResolution = false
+  let hadMfaPendingToken = false
   if (authHeader.toLowerCase().startsWith('bearer ')) token = authHeader.slice(7).trim()
   if (!token) {
     const match = cookieHeader.match(/(?:^|;\s*)auth_token=([^;]+)/)
@@ -357,7 +395,9 @@ export async function resolveAuthFromRequestDetailed(req: Request): Promise<Auth
     try {
       const payload = verifyJwt(token) as AuthContext
       if (payload && payload.type === 'customer') return { auth: null, status: 'invalid' }
-      if (payload) {
+      if (payload && isMfaPendingAuth(payload) && !mfaPendingAllowed) {
+        hadMfaPendingToken = true
+      } else if (payload) {
         const canonicalAuth = await resolveCanonicalInteractiveAuthContext(payload)
         if (canonicalAuth) {
           return {
@@ -377,7 +417,13 @@ export async function resolveAuthFromRequestDetailed(req: Request): Promise<Auth
   }
 
   const resolveUnauthenticatedStatus = (): AuthResolutionStatus =>
-    hadUnavailableResolution ? 'error' : hadInvalidInteractiveToken ? 'invalid' : 'missing'
+    hadUnavailableResolution
+      ? 'error'
+      : hadInvalidInteractiveToken
+        ? 'invalid'
+        : hadMfaPendingToken
+          ? 'mfa_pending'
+          : 'missing'
 
   const apiKey = extractApiKey(req)
   if (!apiKey) {
