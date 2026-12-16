@@ -30,6 +30,13 @@ function featureName(feature: unknown): string | null {
   return typeof name === 'string' && name.trim().length > 0 ? name.trim() : null
 }
 
+// Leaflet renders string popup content as HTML; plot names are user-supplied, so pass a text node container.
+function popupTextContent(text: string): HTMLElement {
+  const element = document.createElement('span')
+  element.textContent = text
+  return element
+}
+
 export default function PlotMapPreviewImpl({
   features,
   height = 280,
@@ -91,7 +98,7 @@ export default function PlotMapPreviewImpl({
       }),
       onEachFeature: (feature, layerInstance) => {
         const name = featureName(feature)
-        if (name) layerInstance.bindPopup(name)
+        if (name) layerInstance.bindPopup(popupTextContent(name))
       },
     }).addTo(map)
     layerRef.current = layer
