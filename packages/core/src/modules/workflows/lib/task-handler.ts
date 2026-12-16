@@ -30,11 +30,24 @@ const logger = createLogger('workflows')
 // Types and Interfaces
 // ============================================================================
 
+/**
+ * Caller identity used to decide whether the caller may claim or complete a task.
+ * Omitted fields fail closed: no roles means no role-queue access, and no
+ * super-admin bypass.
+ */
+export interface UserTaskAccess {
+  roles?: string[] | null
+  isSuperAdmin?: boolean
+  tenantId?: string | null
+  organizationId?: string | null
+}
+
 export interface CompleteUserTaskOptions {
   taskId: string
   formData: Record<string, any>
   userId: string
   comments?: string
+  access?: UserTaskAccess
 }
 
 export class UserTaskError extends Error {
@@ -72,18 +85,27 @@ export async function completeUserTask(
   container: AwilixContainer,
   options: CompleteUserTaskOptions
 ): Promise<void> {
-  const { taskId, formData, userId, comments } = options
+  const { taskId, formData, userId, comments, access } = options
 
   // Fetch task
   const task = await em.findOne(UserTask, {
     id: taskId,
     status: { $in: ['PENDING', 'IN_PROGRESS'] },
+    ...buildTaskScopeFilter(access),
   })
 
   if (!task) {
     throw new UserTaskError(
       'Task not found or already completed',
       'TASK_NOT_FOUND',
+      { taskId }
+    )
+  }
+
+  if (!canCompleteTask(task, userId, access)) {
+    throw new UserTaskError(
+      'You are not permitted to complete this task',
+      'TASK_FORBIDDEN',
       { taskId }
     )
   }
@@ -263,16 +285,19 @@ export async function completeUserTask(
  * @param em - Entity manager
  * @param taskId - Task ID to claim
  * @param userId - User claiming the task
+ * @param access - Caller roles and scope; the caller must hold one of the task's roles
  * @throws UserTaskError if task cannot be claimed
  */
 export async function claimUserTask(
   em: EntityManager,
   taskId: string,
-  userId: string
+  userId: string,
+  access?: UserTaskAccess
 ): Promise<void> {
   const task = await em.findOne(UserTask, {
     id: taskId,
     status: 'PENDING',
+    ...buildTaskScopeFilter(access),
   })
 
   if (!task) {
@@ -295,6 +320,14 @@ export async function claimUserTask(
     throw new UserTaskError(
       'Task is not assigned to any roles',
       'TASK_NOT_ROLE_ASSIGNED',
+      { taskId }
+    )
+  }
+
+  if (!access?.isSuperAdmin && !rolesIntersect(task.assignedToRoles, access?.roles)) {
+    throw new UserTaskError(
+      'You are not permitted to claim this task',
+      'TASK_FORBIDDEN',
       { taskId }
     )
   }
@@ -330,6 +363,35 @@ export async function claimUserTask(
 // ============================================================================
 // Helper Functions
 // ============================================================================
+
+function buildTaskScopeFilter(access?: UserTaskAccess): { tenantId?: string; organizationId?: string } {
+  const filter: { tenantId?: string; organizationId?: string } = {}
+  if (access?.tenantId) filter.tenantId = access.tenantId
+  if (access?.organizationId) filter.organizationId = access.organizationId
+  return filter
+}
+
+function rolesIntersect(taskRoles: string[] | null | undefined, callerRoles: string[] | null | undefined): boolean {
+  if (!taskRoles?.length || !callerRoles?.length) return false
+  return taskRoles.some((role) => callerRoles.includes(role))
+}
+
+/**
+ * A task may be completed by its claimant once claimed; otherwise by the assigned
+ * user (a string `assignedTo` may also name a role, as in the bundled examples), by a
+ * member of one of its queued roles, or by anyone when it carries no assignment at all.
+ */
+function canCompleteTask(task: UserTask, userId: string, access?: UserTaskAccess): boolean {
+  if (access?.isSuperAdmin) return true
+  if (task.claimedBy) return task.claimedBy === userId
+  if (task.assignedTo) {
+    return task.assignedTo === userId || rolesIntersect([task.assignedTo], access?.roles)
+  }
+  if (task.assignedToRoles && task.assignedToRoles.length > 0) {
+    return rolesIntersect(task.assignedToRoles, access?.roles)
+  }
+  return true
+}
 
 /**
  * Log workflow event to event sourcing table

@@ -10,7 +10,7 @@ import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
 import { resolveOrganizationScopeForRequest } from '@open-mercato/core/modules/directory/utils/organizationScope'
-import { claimUserTask } from '../../../../lib/task-handler'
+import { claimUserTask, UserTaskError } from '../../../../lib/task-handler'
 import {
   workflowsTag,
   userTaskClaimResponseSchema,
@@ -58,7 +58,12 @@ export async function POST(
     }
 
     // Call task handler to claim task
-    await claimUserTask(em, params.id, auth.sub)
+    await claimUserTask(em, params.id, auth.sub, {
+      roles: auth.roles ?? [],
+      isSuperAdmin: auth.isSuperAdmin === true,
+      tenantId,
+      organizationId,
+    })
 
     // Fetch updated task
     const { UserTask } = await import('../../../../data/entities')
@@ -81,6 +86,10 @@ export async function POST(
     })
   } catch (error) {
     logger.error('Error claiming user task', { err: error })
+
+    if (error instanceof UserTaskError && error.code === 'TASK_FORBIDDEN') {
+      return NextResponse.json({ error: error.message }, { status: 403 })
+    }
 
     // Handle specific error codes from task-handler
     if (error instanceof Error) {
@@ -121,6 +130,7 @@ export const openApi: OpenApiRouteDoc = {
       errors: [
         { status: 400, description: 'Missing tenant or organization context', schema: workflowErrorSchema },
         { status: 401, description: 'Unauthorized', schema: workflowErrorSchema },
+        { status: 403, description: 'Task is not queued to any of the caller roles', schema: workflowErrorSchema },
         { status: 404, description: 'Task not found', schema: workflowErrorSchema },
         { status: 409, description: 'Task already claimed', schema: workflowErrorSchema },
         { status: 500, description: 'Internal server error', schema: workflowErrorSchema },
