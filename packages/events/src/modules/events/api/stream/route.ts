@@ -140,18 +140,17 @@ async function broadcastEventToConnections(
   const audience = normalizeAudience(data, options)
 
   const organizationId = audience.organizationScopes[0] ?? ''
-  let ssePayload = buildSsePayload(eventName, data, organizationId)
-
-  if (new TextEncoder().encode(ssePayload).length > MAX_PAYLOAD_BYTES) {
-    ssePayload = buildTruncatedPayload(eventName, data, organizationId)
-    if (new TextEncoder().encode(ssePayload).length > MAX_PAYLOAD_BYTES) {
-      logger.warn('Event payload exceeds size limit, skipping', { event: eventName, maxBytes: MAX_PAYLOAD_BYTES })
-      return
-    }
-  }
+  // The recipient list is an audience filter; each connection only learns that it was addressed.
+  const narrowRecipientList = Array.isArray(data.recipientUserIds) && audience.recipientUserScopes.length > 0
+  const sharedPayload = narrowRecipientList ? null : serializeSsePayload(eventName, data, organizationId)
+  if (!narrowRecipientList && sharedPayload === null) return
 
   for (const conn of connections) {
     if (!matchesAudience(conn, audience)) continue
+
+    const ssePayload = sharedPayload
+      ?? serializeSsePayload(eventName, { ...data, recipientUserIds: [conn.userId] }, organizationId)
+    if (ssePayload === null) continue
 
     try {
       conn.send(ssePayload)
@@ -159,6 +158,15 @@ async function broadcastEventToConnections(
       // Connection may have been closed; cleanup happens via abort handler
     }
   }
+}
+
+function serializeSsePayload(eventName: string, data: Record<string, unknown>, organizationId: string): string | null {
+  const ssePayload = buildSsePayload(eventName, data, organizationId)
+  if (new TextEncoder().encode(ssePayload).length <= MAX_PAYLOAD_BYTES) return ssePayload
+  const truncated = buildTruncatedPayload(eventName, data, organizationId)
+  if (new TextEncoder().encode(truncated).length <= MAX_PAYLOAD_BYTES) return truncated
+  logger.warn('Event payload exceeds size limit, skipping', { event: eventName, maxBytes: MAX_PAYLOAD_BYTES })
+  return null
 }
 
 function buildSsePayload(eventName: string, data: Record<string, unknown>, organizationId: string): string {

@@ -12,6 +12,7 @@ import { MESSAGE_OPTIMISTIC_LOCK_RESOURCE_KIND } from '../../lib/constants'
 import { getMessageObjectType } from '../../lib/message-objects-registry'
 import { getMessageTypeOrDefault } from '../../lib/message-types-registry'
 import { attachOperationMetadataHeader } from '../../lib/operationMetadata'
+import { filterRecipientsVisibleToActor } from '../../lib/recipientVisibility'
 import { hasOrganizationAccess, resolveMessageContext } from '../../lib/routeHelpers'
 import { resolveUserFeatures, runMessageMutationGuardAfterSuccess, runMessageMutationGuards } from '../guards'
 import {
@@ -97,7 +98,11 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       }
     }),
   )
-  const allRecipients = await em.find(MessageRecipient, { messageId: params.id, deletedAt: null })
+  const allRecipients = filterRecipientsVisibleToActor(
+    await em.find(MessageRecipient, { messageId: params.id, deletedAt: null }),
+    message.senderUserId,
+    scope.userId,
+  )
 
   const threadMessages = await findWithDecryption(
     em,

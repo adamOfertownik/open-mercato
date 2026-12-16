@@ -714,6 +714,7 @@ const replyMessageCommand: CommandHandler<unknown, { id: string; externalEmail: 
       if (input.replyAll) {
         if (original.senderUserId !== input.userId) recipientIds.add(original.senderUserId)
         for (const recipient of originalRecipients) {
+          if (recipient.recipientType === 'bcc') continue
           if (recipient.recipientUserId !== input.userId) recipientIds.add(recipient.recipientUserId)
         }
       } else if (original.senderUserId !== input.userId) {
