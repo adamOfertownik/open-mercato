@@ -108,9 +108,19 @@ type Resolver = {
   resolve: <T = unknown>(name: string) => T
 }
 
+export type NotificationDeliveryConfigScope = {
+  tenantId: string
+  organizationId?: string | null
+}
+
+/**
+ * Pass `tenantId` whenever the config is resolved on behalf of a tenant: the tenant's own row wins,
+ * falling back to the instance-wide operator default (`tenant_id IS NULL`). Without a tenant the
+ * operator default alone is read.
+ */
 export async function resolveNotificationDeliveryConfig(
   resolver: Resolver,
-  options?: { defaultValue?: NotificationDeliveryConfig }
+  options?: { defaultValue?: NotificationDeliveryConfig; tenantId?: string | null }
 ): Promise<NotificationDeliveryConfig> {
   const fallback = options?.defaultValue ?? DEFAULT_NOTIFICATION_DELIVERY_CONFIG
   let service: ModuleConfigService
@@ -119,18 +129,31 @@ export async function resolveNotificationDeliveryConfig(
   } catch {
     return { ...fallback }
   }
+  const tenantId = options?.tenantId?.trim() || null
   try {
-    const value = await service.getValue('notifications', NOTIFICATIONS_DELIVERY_CONFIG_KEY, { defaultValue: fallback })
+    const value = await service.getValue('notifications', NOTIFICATIONS_DELIVERY_CONFIG_KEY, {
+      defaultValue: fallback,
+      scope: tenantId ? { tenantId } : undefined,
+    })
     return normalizeDeliveryConfig(value)
   } catch {
     return { ...fallback }
   }
 }
 
+/**
+ * Always writes the calling tenant's own row. The instance-wide operator default is managed through
+ * `configs` defaults / CLI and must never be overwritten from a tenant request.
+ */
 export async function saveNotificationDeliveryConfig(
   resolver: Resolver,
-  config: NotificationDeliveryConfigInput
+  config: NotificationDeliveryConfigInput,
+  scope: NotificationDeliveryConfigScope
 ): Promise<void> {
+  const tenantId = typeof scope?.tenantId === 'string' ? scope.tenantId.trim() : ''
+  if (!tenantId) {
+    throw new Error('[internal] Notification delivery settings require a tenant scope')
+  }
   let service: ModuleConfigService
   try {
     service = resolver.resolve<ModuleConfigService>('moduleConfigService')
@@ -139,7 +162,10 @@ export async function saveNotificationDeliveryConfig(
   }
 
   const normalized = normalizeDeliveryConfig(config)
-  await service.setValue('notifications', NOTIFICATIONS_DELIVERY_CONFIG_KEY, normalized)
+  await service.setValue('notifications', NOTIFICATIONS_DELIVERY_CONFIG_KEY, normalized, {
+    tenantId,
+    organizationId: scope.organizationId ?? null,
+  })
 }
 
 export function resolveNotificationPanelUrl(config: NotificationDeliveryConfig): string | null {

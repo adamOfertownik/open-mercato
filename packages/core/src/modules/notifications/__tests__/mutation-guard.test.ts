@@ -404,9 +404,9 @@ describe('notification write routes fail closed on an unresolved tenant', () => 
     })
   })
 
-  // Delivery settings are instance-global and this route never sees the organization scope's
-  // `actorTenantId` fallback, so a super-admin scoped away from their own tenant must keep working
-  // rather than be caught by the guard.
+  // This route never sees the organization scope's `actorTenantId` fallback, so a super-admin scoped
+  // away from their own tenant must keep working (writing their own tenant's row) rather than be
+  // caught by the guard.
   it('still accepts a settings update from a super-admin scoped away from their tenant', async () => {
     const scopedAwayAuth = { sub: userId, tenantId: null, actorTenantId: tenantId, orgId: null }
     ctx.auth = scopedAwayAuth
