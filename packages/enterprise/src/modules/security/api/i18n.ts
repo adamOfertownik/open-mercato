@@ -71,6 +71,8 @@ const exactMessageMap = new Map<string, MessageDescriptor>([
   ['Unable to configure Email OTP without a destination email', { key: 'security.api.errors.emailOtpDestinationRequired', fallback: 'Unable to configure email OTP without a destination email address.' }],
   ['Email OTP setup session not found', { key: 'security.api.errors.emailOtpSetupSessionNotFound', fallback: 'Email OTP setup session not found.' }],
   ['Email OTP setup session expired', { key: 'security.api.errors.emailOtpSetupSessionExpired', fallback: 'Email OTP setup session expired.' }],
+  ['Complete two-factor sign-in before adding another MFA method', { key: 'security.api.errors.mfaEnrollmentRequiresVerifiedLogin', fallback: 'Complete two-factor sign-in before adding another MFA method.' }],
+  ['Invalid Email OTP code', { key: 'security.api.errors.invalidEmailOtpCode', fallback: 'Invalid email verification code.' }],
   ['MFA method does not belong to user', { key: 'security.api.errors.mfaMethodOwnership', fallback: 'The MFA method does not belong to this user.' }],
   ['Email OTP method is missing a destination email address', { key: 'security.api.errors.emailOtpDestinationMissing', fallback: 'The email OTP method is missing a destination email address.' }],
   ['Passkey setup session not found', { key: 'security.api.errors.passkeySetupSessionNotFound', fallback: 'Passkey setup session not found.' }],

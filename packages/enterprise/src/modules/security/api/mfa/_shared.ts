@@ -64,6 +64,13 @@ export async function resolveMfaRequestContext(req: Request): Promise<MfaRequest
 export async function authorizeMfaEnrollmentMutation(
   context: Pick<MfaRequestContext, 'auth' | 'container'>,
 ): Promise<NextResponse | null> {
+  if (context.auth.mfa_pending === true) {
+    const mfaService = context.container.resolve<Pick<MfaService, 'getUserMethods'>>('mfaService')
+    const activeMethods = await mfaService.getUserMethods(context.auth.sub)
+    if (activeMethods.length > 0) {
+      return securityApiError(403, 'Complete two-factor sign-in before adding another MFA method')
+    }
+  }
   const tenantId = typeof context.auth.tenantId === 'string' && context.auth.tenantId.trim().length > 0
     ? context.auth.tenantId.trim()
     : null

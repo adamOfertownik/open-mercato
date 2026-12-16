@@ -19,9 +19,11 @@ const setupPayloadSchema = z.object({
 })
 
 const confirmPayloadSchema = z.object({
-  email: z.string().email().optional(),
+  code: z.string().regex(/^\d{6}$/),
   label: z.string().min(1).max(100).optional(),
 })
+
+const MAX_SETUP_CONFIRM_ATTEMPTS = 5
 
 const verifyPayloadSchema = z.object({
   code: z.string().regex(/^\d{6}$/),
@@ -29,8 +31,10 @@ const verifyPayloadSchema = z.object({
 
 type PendingSetup = {
   userId: string
-  email?: string
+  email: string
   label?: string
+  codeHash: string
+  attempts: number
   createdAt: number
 }
 
@@ -81,20 +85,41 @@ export class OtpEmailProvider implements MfaProviderInterface {
 
   async setup(userId: string, payload: unknown): Promise<{ setupId: string; clientData: Record<string, unknown> }> {
     const parsed = setupPayloadSchema.parse(payload ?? {})
+    if (!parsed.email) {
+      throw new Error('Unable to configure Email OTP without a destination email')
+    }
     const setupId = randomBytes(16).toString('hex')
     const now = Date.now()
     this.cleanupExpiredSetups(now)
+    const code = generateOtpCode()
+    const codeHash = await hashOtpCode(code)
+    const setupTtlMs = this.securityConfig.otpEmail.setupTtlMs
+
+    await sendEmail({
+      to: parsed.email,
+      subject: this.securityConfig.otpEmail.subject,
+      react: OtpCodeEmail({
+        code,
+        expiresInMinutes: Math.max(1, Math.ceil(setupTtlMs / (60 * 1000))),
+      }),
+    })
+
     this.pendingSetups.set(setupId, {
       userId,
       email: parsed.email,
       label: parsed.label,
+      codeHash,
+      attempts: 0,
       createdAt: now,
     })
+    const exposeCode = parseBooleanWithDefault(process.env.OM_TEST_MODE, false)
     return {
       setupId,
       clientData: {
         channel: 'email',
         emailHint: this.maskEmail(parsed.email),
+        ...(exposeCode ? { code } : {}),
+        expiresAt: new Date(now + setupTtlMs).toISOString(),
       },
     }
   }
@@ -104,7 +129,6 @@ export class OtpEmailProvider implements MfaProviderInterface {
     setupId: string,
     payload: unknown,
   ): Promise<{ metadata: Record<string, unknown> }> {
-    const parsed = confirmPayloadSchema.parse(payload ?? {})
     const pending = this.pendingSetups.get(setupId)
     if (!pending || pending.userId !== userId) {
       throw new Error('Email OTP setup session not found')
@@ -113,12 +137,20 @@ export class OtpEmailProvider implements MfaProviderInterface {
       this.pendingSetups.delete(setupId)
       throw new Error('Email OTP setup session expired')
     }
+    const parsed = confirmPayloadSchema.safeParse(payload ?? {})
+    const valid = parsed.success ? await verifyOtpCode(parsed.data.code, pending.codeHash) : false
+    if (!parsed.success || !valid) {
+      pending.attempts += 1
+      if (pending.attempts >= MAX_SETUP_CONFIRM_ATTEMPTS) {
+        this.pendingSetups.delete(setupId)
+      }
+      throw new Error('Invalid Email OTP code')
+    }
     this.pendingSetups.delete(setupId)
-    const email = parsed.email ?? pending.email
     return {
       metadata: {
-        email,
-        label: parsed.label ?? pending.label ?? 'Email OTP',
+        email: pending.email,
+        label: parsed.data.label ?? pending.label ?? 'Email OTP',
       },
     }
   }

@@ -9,6 +9,7 @@ import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { Badge } from '@open-mercato/ui/primitives/badge'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { IconButton } from '@open-mercato/ui/primitives/icon-button'
+import { Input } from '@open-mercato/ui/primitives/input'
 import type { MfaMethod } from '../types'
 import MfaConfiguredBadge from './mfa-provider-list-items/MfaConfiguredBadge'
 
@@ -54,6 +55,9 @@ export default function OtpEmailProviderDetails({
   const configuredMethod = methods[0] ?? null
   const configuredEmail = configuredMethod ? readMetadataEmail(configuredMethod) : null
 
+  const [pendingSetupId, setPendingSetupId] = React.useState<string | null>(null)
+  const [code, setCode] = React.useState('')
+
   const handleEnable = React.useCallback(async () => {
     if (loading || configuredMethod) return
     setLoading(true)
@@ -67,25 +71,45 @@ export default function OtpEmailProviderDetails({
         },
       )
       if (!setup.setupId) {
-        throw new Error('Missing setupId')
+        throw new Error('[internal] Missing setupId')
       }
+      setCode('')
+      setPendingSetupId(setup.setupId)
+    } finally {
+      setLoading(false)
+    }
+  }, [configuredMethod, loading])
+
+  const handleConfirm = React.useCallback(async () => {
+    if (loading || !pendingSetupId) return
+    const trimmedCode = code.trim()
+    if (trimmedCode.length < 6) return
+    setLoading(true)
+    try {
       await readApiResultOrThrow<OtpConfirmResponse>(
         '/api/security/mfa/provider/otp_email',
         {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
-            setupId: setup.setupId,
-            payload: {},
+            setupId: pendingSetupId,
+            payload: { code: trimmedCode },
           }),
         },
       )
+      setPendingSetupId(null)
+      setCode('')
       await onMethodsChanged?.()
       flash(t('security.profile.mfa.providers.otpEmail.enabled', 'Email OTP enabled.'), 'success')
     } finally {
       setLoading(false)
     }
-  }, [configuredMethod, loading, onMethodsChanged, t])
+  }, [code, loading, onMethodsChanged, pendingSetupId, t])
+
+  const handleCancel = React.useCallback(() => {
+    setPendingSetupId(null)
+    setCode('')
+  }, [])
 
   return (
     <section className="space-y-4 rounded-lg border border-slate-800 bg-slate-950 p-4 text-slate-100">
@@ -139,6 +163,50 @@ export default function OtpEmailProviderDetails({
             </IconButton>
           ) : null}
         </article>
+      ) : pendingSetupId ? (
+        <div className="space-y-2">
+          <p className="text-sm text-slate-300">
+            {t(
+              'security.profile.mfa.providers.otpEmail.codeSent',
+              'Enter the 6-digit code sent to your email address to finish enabling email OTP.',
+            )}
+          </p>
+          <Input
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void handleConfirm()
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                handleCancel()
+              }
+            }}
+            placeholder={t('security.login.mfaChallenge.otpEmail.placeholder', 'XXXXXX')}
+            maxLength={6}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            className="h-10 max-w-xs border-slate-700 bg-slate-950 text-slate-100 placeholder:text-slate-500"
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              disabled={loading || saving || code.trim().length < 6}
+              className="h-10"
+              onClick={() => {
+                void handleConfirm()
+              }}
+            >
+              {loading ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
+              {t('security.profile.mfa.providers.otpEmail.confirm', 'Confirm code')}
+            </Button>
+            <Button type="button" variant="outline" className="h-10" disabled={loading} onClick={handleCancel}>
+              {t('ui.actions.cancel', 'Cancel')}
+            </Button>
+          </div>
+        </div>
       ) : (
         <div className="flex items-center gap-2">
           <Button
