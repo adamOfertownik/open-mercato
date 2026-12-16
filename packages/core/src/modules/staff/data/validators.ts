@@ -227,7 +227,6 @@ export const staffLeaveRequestUpdateSchema = z
 export const staffLeaveRequestDecisionSchema = z.object({
   id: z.string().uuid(),
   decisionComment: z.string().max(2000).optional().nullable(),
-  decidedByUserId: z.string().uuid().optional().nullable(),
 })
 
 export const staffTeamMemberSelfCreateSchema = z.object({

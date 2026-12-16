@@ -639,7 +639,7 @@ const acceptLeaveRequestCommand: CommandHandler<StaffLeaveRequestDecisionInput, 
     ensurePendingStatus(request)
 
     const memberId = typeof request.member === 'string' ? request.member : request.member.id
-    const decidedByUserId = parsed.decidedByUserId ?? resolveAuthUserId(ctx)
+    const decidedByUserId = resolveAuthUserId(ctx)
     const now = new Date()
     const dates = listDateKeysInRange(request.startDate, request.endDate)
     let createdRuleIds: string[] = []
@@ -851,7 +851,7 @@ const rejectLeaveRequestCommand: CommandHandler<StaffLeaveRequestDecisionInput, 
 
     request.status = 'rejected'
     request.decisionComment = parsed.decisionComment ?? null
-    request.decidedByUserId = parsed.decidedByUserId ?? resolveAuthUserId(ctx)
+    request.decidedByUserId = resolveAuthUserId(ctx)
     request.decidedAt = new Date()
     request.updatedAt = new Date()
     await em.flush()
