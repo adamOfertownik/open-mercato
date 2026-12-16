@@ -28,14 +28,24 @@ const unauthorized = async () => {
   return NextResponse.json({ error: t('api.errors.unauthorized', 'Unauthorized') }, { status: 401 })
 }
 
+// Unlike the other write routes this one does not go through `resolveNotificationContext`, so it
+// never sees the organization scope's `actorTenantId` fallback. A super-admin scoped away from
+// their own tenant has `auth.tenantId === null` with the real tenant preserved in `actorTenantId`.
+const resolveAuthTenantId = (auth: { tenantId?: string | null }): string | null => {
+  const actorTenantId = (auth as { actorTenantId?: string | null }).actorTenantId ?? null
+  return auth.tenantId ?? actorTenantId ?? null
+}
+
 export async function GET(req: Request) {
   const auth = await getAuthFromRequest(req)
   if (!auth?.sub) return await unauthorized()
+  const tenantId = resolveAuthTenantId(auth)
 
   const container = await createRequestContainer()
   try {
     const settings = await resolveNotificationDeliveryConfig(container, {
       defaultValue: DEFAULT_NOTIFICATION_DELIVERY_CONFIG,
+      tenantId,
     })
     return NextResponse.json({ settings })
   } finally {
@@ -69,20 +79,16 @@ export async function POST(req: Request) {
     )
   }
 
-  // Unlike the other write routes this one does not go through `resolveNotificationContext`, so it
-  // never sees the organization scope's `actorTenantId` fallback. A super-admin scoped away from
-  // their own tenant has `auth.tenantId === null` with the real tenant preserved in `actorTenantId`,
-  // and delivery settings are instance-global anyway — reading it here keeps that caller working
-  // while a genuinely tenant-less principal still fails the guard below.
-  const actorTenantId = (auth as { actorTenantId?: string | null }).actorTenantId ?? null
+  const tenantId = resolveAuthTenantId(auth) ?? ''
+  const organizationId = auth.orgId ?? null
 
   const container = await createRequestContainer()
   try {
     const guarded = await runGuardedNotificationWrite(
       container,
       {
-        tenantId: auth.tenantId ?? actorTenantId ?? '',
-        organizationId: auth.orgId ?? null,
+        tenantId,
+        organizationId,
         userId: auth.sub ?? null,
       },
       req,
@@ -92,9 +98,10 @@ export async function POST(req: Request) {
         payload: parsed.data as Record<string, unknown>,
       },
       async () => {
-        await saveNotificationDeliveryConfig(container, parsed.data)
+        await saveNotificationDeliveryConfig(container, parsed.data, { tenantId, organizationId })
         return resolveNotificationDeliveryConfig(container, {
           defaultValue: DEFAULT_NOTIFICATION_DELIVERY_CONFIG,
+          tenantId,
         })
       },
     )
@@ -166,6 +173,14 @@ export const openApi = {
       },
       401: {
         description: 'Unauthorized',
+        content: {
+          'application/json': {
+            schema: errorResponseSchema,
+          },
+        },
+      },
+      403: {
+        description: 'No tenant context for the caller',
         content: {
           'application/json': {
             schema: errorResponseSchema,
