@@ -2,6 +2,7 @@ import type { AwilixContainer } from 'awilix'
 import type { AuthContext } from '@open-mercato/shared/lib/auth/server'
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
 import { createLogger } from '@open-mercato/shared/lib/logger'
+import type { RbacService } from '@open-mercato/core/modules/auth/services/rbacService'
 
 const logger = createLogger('planner').child({ component: 'access' })
 
@@ -79,6 +80,42 @@ export async function assertAvailabilityWriteAccess(
     throw buildForbiddenError(translate)
   }
   return access
+}
+
+export const VIEW_ALL_AVAILABILITY_NOTES_FEATURES = ['planner.manage_availability', 'staff.leave_requests.manage'] as const
+
+export type AvailabilityNoteAccess = {
+  canViewAllNotes: boolean
+  ownMemberId: string | null
+}
+
+export async function resolveAvailabilityNoteAccess(
+  ctx: AvailabilityAccessContext,
+): Promise<AvailabilityNoteAccess> {
+  const auth = ctx.auth
+  if (!auth?.sub) return { canViewAllNotes: false, ownMemberId: null }
+  const scope = {
+    tenantId: auth.tenantId ?? null,
+    organizationId: ctx.selectedOrganizationId ?? auth.orgId ?? null,
+  }
+  const rbac = ctx.container.resolve<RbacService>('rbacService')
+  for (const feature of VIEW_ALL_AVAILABILITY_NOTES_FEATURES) {
+    if (await rbac.userHasAllFeatures(auth.sub, [feature], scope)) {
+      return { canViewAllNotes: true, ownMemberId: null }
+    }
+  }
+  try {
+    const resolver = ctx.container.resolve<AvailabilityAccessResolver | undefined>(
+      'availabilityAccessResolver',
+      { allowUnregistered: true },
+    )
+    if (!resolver) return { canViewAllNotes: false, ownMemberId: null }
+    const access = await resolver.resolveAvailabilityWriteAccess(ctx)
+    return { canViewAllNotes: false, ownMemberId: access.memberId ?? null }
+  } catch (err) {
+    logger.warn('Could not resolve the caller staff member; hiding all member availability notes', { err })
+    return { canViewAllNotes: false, ownMemberId: null }
+  }
 }
 
 export function resolveAvailabilityActorId(auth: AuthContext): string {

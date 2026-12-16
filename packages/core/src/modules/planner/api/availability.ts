@@ -4,13 +4,14 @@ import { makeCrudRoute } from '@open-mercato/shared/lib/crud/factory'
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { resolveCrudRecordId, parseScopedCommandInput } from '@open-mercato/shared/lib/api/scoped'
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
-import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
+import type { CrudCtx } from '@open-mercato/shared/lib/crud/factory'
+import { findOneWithDecryption, findWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { PlannerAvailabilityRule } from '../data/entities'
 import { plannerAvailabilityRuleCrudEvents } from '../lib/crud'
 import { plannerAvailabilityRuleCreateSchema, plannerAvailabilityRuleUpdateSchema } from '../data/validators'
 import { E } from '#generated/entities.ids.generated'
 import { createPlannerCrudOpenApi, createPagedListResponseSchema, defaultOkResponseSchema } from './openapi'
-import { assertAvailabilityWriteAccess } from './access'
+import { assertAvailabilityWriteAccess, resolveAvailabilityNoteAccess, type AvailabilityNoteAccess } from './access'
 
 // Field constants for PlannerAvailabilityRule entity
 const F = {
@@ -53,6 +54,81 @@ const listSchema = z
   })
   .passthrough()
 
+const listFields = [
+  F.id,
+  F.organization_id,
+  F.tenant_id,
+  F.subject_type,
+  F.subject_id,
+  F.timezone,
+  F.rrule,
+  F.exdates,
+  F.kind,
+  F.note,
+  F.unavailability_reason_entry_id,
+  F.unavailability_reason_value,
+  F.created_at,
+  F.updated_at,
+]
+
+const restrictedNoteFields: string[] = [F.note, F.unavailability_reason_entry_id, F.unavailability_reason_value]
+const listFieldsWithoutNotes = listFields.filter((field) => !restrictedNoteFields.includes(field))
+
+const noteAccessByRequest = new WeakMap<object, AvailabilityNoteAccess>()
+
+const normalizeFieldName = (value: string) => value.toLowerCase().replace(/[^a-z]/g, '')
+const restrictedNoteFieldKeys = new Set(restrictedNoteFields.map(normalizeFieldName))
+
+function queryTargetsRestrictedNoteField(query: Record<string, unknown>): boolean {
+  return Object.entries(query).some(([key, value]) => {
+    if (typeof value !== 'string') return false
+    const isSortKey = key === 'sortField' || key === 'sort'
+    if (!isSortKey && !key.startsWith('filter')) return false
+    return restrictedNoteFieldKeys.has(normalizeFieldName(value))
+  })
+}
+
+function canSeeRuleNote(item: Record<string, unknown>, access: AvailabilityNoteAccess | undefined): boolean {
+  if (access?.canViewAllNotes) return true
+  if (item[F.subject_type] !== 'member') return true
+  return Boolean(access?.ownMemberId) && item[F.subject_id] === access?.ownMemberId
+}
+
+async function applyNoteVisibility(payload: unknown, ctx: CrudCtx): Promise<void> {
+  const access = noteAccessByRequest.get(ctx.container)
+  if (access?.canViewAllNotes) return
+  const items = payload && typeof payload === 'object' && Array.isArray((payload as { items?: unknown }).items)
+    ? ((payload as { items: unknown[] }).items.filter(
+        (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+      ))
+    : []
+  const visibleIds: string[] = []
+  for (const item of items) {
+    for (const field of restrictedNoteFields) item[field] = null
+    if (typeof item[F.id] === 'string' && canSeeRuleNote(item, access)) visibleIds.push(item[F.id] as string)
+  }
+  const tenantId = ctx.auth?.tenantId ?? null
+  if (!visibleIds.length || !tenantId) return
+  const where: Record<string, unknown> = { id: { $in: visibleIds }, tenantId }
+  if (ctx.organizationIds) where.organizationId = { $in: ctx.organizationIds }
+  const em = ctx.container.resolve('em') as EntityManager
+  const rules = await findWithDecryption(
+    em,
+    PlannerAvailabilityRule,
+    where,
+    undefined,
+    { tenantId, organizationId: ctx.selectedOrganizationId ?? ctx.auth?.orgId ?? null },
+  )
+  const rulesById = new Map(rules.map((rule) => [rule.id, rule]))
+  for (const item of items) {
+    const rule = typeof item[F.id] === 'string' ? rulesById.get(item[F.id] as string) : undefined
+    if (!rule || rule.subjectType !== item[F.subject_type] || rule.subjectId !== item[F.subject_id]) continue
+    item[F.note] = rule.note ?? null
+    item[F.unavailability_reason_entry_id] = rule.unavailabilityReasonEntryId ?? null
+    item[F.unavailability_reason_value] = rule.unavailabilityReasonValue ?? null
+  }
+}
+
 const parseIds = (value?: string) => {
   if (!value) return []
   return value
@@ -75,22 +151,8 @@ const crud = makeCrudRoute({
   list: {
     schema: listSchema,
     entityId: E.planner.planner_availability_rule,
-    fields: [
-      F.id,
-      F.organization_id,
-      F.tenant_id,
-      F.subject_type,
-      F.subject_id,
-      F.timezone,
-      F.rrule,
-      F.exdates,
-      F.kind,
-      F.note,
-      F.unavailability_reason_entry_id,
-      F.unavailability_reason_value,
-      F.created_at,
-      F.updated_at,
-    ],
+    fields: (_query, ctx) =>
+      noteAccessByRequest.get(ctx.container)?.canViewAllNotes ? listFields : listFieldsWithoutNotes,
     sortFieldMap: {
       createdAt: F.created_at,
       updatedAt: F.updated_at,
@@ -105,6 +167,19 @@ const crud = makeCrudRoute({
         filters[F.subject_id] = { $in: subjectIds }
       }
       return filters
+    },
+  },
+  hooks: {
+    beforeList: async (query, ctx) => {
+      const access = await resolveAvailabilityNoteAccess(ctx)
+      noteAccessByRequest.set(ctx.container, access)
+      if (!access.canViewAllNotes && queryTargetsRestrictedNoteField(query as Record<string, unknown>)) {
+        const { translate } = await resolveTranslations()
+        throw new CrudHttpError(403, { error: translate('planner.availability.errors.unauthorized', 'Unauthorized') })
+      }
+    },
+    afterList: async (payload, ctx) => {
+      await applyNoteVisibility(payload, ctx)
     },
   },
   actions: {
