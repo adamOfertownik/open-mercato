@@ -18,6 +18,7 @@ import type { CrudIndexerConfig } from '@open-mercato/shared/lib/crud/types'
 import type { PlannerAvailabilityKind, PlannerAvailabilitySubjectType } from '../data/entities'
 import { ensureOrganizationScope, ensureTenantScope, extractUndoPayload } from './shared'
 import { plannerAvailabilityRuleSetCrudEvents } from '../lib/crud'
+import { resolveAvailabilityWriteAccess } from '../api/access'
 import { E } from '#generated/entities.ids.generated'
 
 const AVAILABILITY_RULE_RESOURCE_KIND = 'planner.availability.rule'
@@ -232,10 +233,23 @@ const replaceWeeklyAvailabilityCommand: CommandHandler<PlannerAvailabilityWeekly
         deletedAt: null,
       })
 
-      const toDelete = existing.filter((rule) => {
+      const repeating = existing.filter((rule) => {
         const repeat = parseAvailabilityRuleWindow(rule).repeat
         return repeat === 'weekly' || repeat === 'daily'
       })
+
+      // Repeating unavailability may have been placed by an administrator; only
+      // callers allowed to manage unavailability may erase it via a weekly save.
+      let canReplaceUnavailability = false
+      if (repeating.some((rule) => rule.kind === 'unavailability')) {
+        const access = await resolveAvailabilityWriteAccess(ctx)
+        canReplaceUnavailability =
+          !access.unregistered && (access.canManageAll || access.canManageUnavailability)
+      }
+
+      const toDelete = repeating.filter(
+        (rule) => rule.kind !== 'unavailability' || canReplaceUnavailability,
+      )
 
       toDelete.forEach((rule) => {
         rule.deletedAt = now
