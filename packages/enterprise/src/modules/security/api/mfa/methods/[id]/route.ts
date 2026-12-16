@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { CommandBus } from '@open-mercato/shared/lib/commands'
 import { buildSecurityOpenApi, securityErrorSchema } from '../../../openapi'
 import { securityApiError } from '../../../i18n'
-import { mapMfaError, readUuidParam, resolveMfaRequestContext } from '../../_shared'
+import { mapMfaError, readUuidParam, rejectPendingMfaSession, resolveMfaRequestContext } from '../../_shared'
 
 const okResponseSchema = z.object({
   ok: z.literal(true),
@@ -20,6 +20,8 @@ export const metadata = {
 export async function DELETE(req: Request, context: { params: Promise<{ id: string }> }) {
   const requestContext = await resolveMfaRequestContext(req)
   if (requestContext instanceof NextResponse) return requestContext
+  const pendingSessionError = await rejectPendingMfaSession(requestContext)
+  if (pendingSessionError) return pendingSessionError
 
   const params = await context.params
   const methodId = readUuidParam(params.id)

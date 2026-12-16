@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import type { CommandBus } from '@open-mercato/shared/lib/commands'
 import { buildSecurityOpenApi, securityErrorSchema } from '../../../openapi'
-import { mapMfaError, resolveMfaRequestContext } from '../../_shared'
+import { mapMfaError, rejectPendingMfaSession, resolveMfaRequestContext } from '../../_shared'
 
 const responseSchema = z.object({
   ok: z.literal(true),
@@ -16,6 +16,8 @@ export const metadata = {
 export async function POST(req: Request) {
   const context = await resolveMfaRequestContext(req)
   if (context instanceof NextResponse) return context
+  const pendingSessionError = await rejectPendingMfaSession(context)
+  if (pendingSessionError) return pendingSessionError
 
   try {
     const commandBus = context.container.resolve<CommandBus>('commandBus')
