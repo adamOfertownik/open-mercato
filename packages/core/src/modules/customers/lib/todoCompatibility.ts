@@ -379,8 +379,10 @@ export async function listLegacyTodoRows(
   entityId: string | undefined,
   options?: { limit?: number | null },
 ): Promise<CustomerTodoRow[]> {
+  // `null` means unrestricted; an empty list means the caller has no organization access.
+  if (organizationIds && organizationIds.length === 0) return []
   const where: Record<string, unknown> = { tenantId }
-  if (organizationIds && organizationIds.length > 0) {
+  if (organizationIds) {
     where.organizationId = { $in: organizationIds }
   }
   if (entityId) {
@@ -427,6 +429,10 @@ export async function listCanonicalTodoRows(
     limit?: number | null
   },
 ): Promise<CanonicalTodoListResult> {
+  // `null` means unrestricted; an empty list means the caller has no organization access.
+  if (organizationIds && organizationIds.length === 0) {
+    return { items: [], bridgeIds: new Set<string>(), total: 0 }
+  }
   const where: Record<string, unknown> = {
     tenantId: auth.tenantId,
     interactionType: 'task',
@@ -434,7 +440,7 @@ export async function listCanonicalTodoRows(
   if (!options?.includeDeleted) {
     where.deletedAt = null
   }
-  if (organizationIds && organizationIds.length > 0) {
+  if (organizationIds) {
     where.organizationId = { $in: organizationIds }
   }
   if (options?.entityId) {

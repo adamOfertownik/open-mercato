@@ -285,6 +285,9 @@ async function listCanonicalActivities(
   query: z.infer<typeof listSchema>,
   options?: { includeDeleted?: boolean; source?: string | string[] | null; paginate?: boolean },
 ): Promise<CanonicalActivityListResult> {
+  if (organizationIds && organizationIds.length === 0) {
+    return { items: [], total: 0, bridgeIds: new Set<string>() }
+  }
   const where: Record<string, unknown> = {
     tenantId,
     interactionType: { $ne: 'task' },
@@ -292,7 +295,7 @@ async function listCanonicalActivities(
   if (!options?.includeDeleted) {
     where.deletedAt = null
   }
-  if (organizationIds && organizationIds.length > 0) {
+  if (organizationIds) {
     where.organizationId = { $in: organizationIds }
   }
   if (query.entityId) where.entity = query.entityId
@@ -362,8 +365,11 @@ async function listLegacyActivities(
   options?: { paginate?: boolean },
   selectedOrganizationId?: string | null,
 ): Promise<{ items: ActivityItem[]; total: number }> {
+  if (organizationIds && organizationIds.length === 0) {
+    return { items: [], total: 0 }
+  }
   const where: Record<string, unknown> = { tenantId }
-  if (organizationIds && organizationIds.length > 0) {
+  if (organizationIds) {
     where.organizationId = { $in: organizationIds }
   }
   if (query.entityId) where.entity = query.entityId
