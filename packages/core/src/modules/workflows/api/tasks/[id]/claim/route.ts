@@ -57,23 +57,7 @@ export async function POST(
       )
     }
 
-    // Call task handler to claim task
-    await claimUserTask(em, params.id, auth.sub)
-
-    // Fetch updated task
-    const { UserTask } = await import('../../../../data/entities')
-    const task = await em.findOne(UserTask, {
-      id: params.id,
-      tenantId,
-      organizationId,
-    })
-
-    if (!task) {
-      return NextResponse.json(
-        { error: 'Task not found after claim' },
-        { status: 500 }
-      )
-    }
+    const task = await claimUserTask(em, params.id, auth.sub, { tenantId, organizationId })
 
     return NextResponse.json({
       data: task,
