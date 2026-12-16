@@ -3,7 +3,7 @@ import { MfaChallenge, UserMfaMethod } from '../data/entities'
 import type { MfaProviderRegistry } from '../lib/mfa-provider-registry'
 import { emitSecurityEvent } from '../events'
 import type { MfaService } from './MfaService'
-import type { MfaEnforcementService } from './MfaEnforcementService'
+import { isEnforcementDeadlineOverdue, type MfaEnforcementService } from './MfaEnforcementService'
 import type { MfaProviderRuntimeContext, MfaVerifyContext } from '../lib/mfa-provider-interface'
 import type { SecurityModuleConfig } from '../lib/security-config'
 import { readSecurityModuleConfig } from '../lib/security-config'
@@ -46,6 +46,24 @@ export class MfaVerificationService {
     private readonly mfaEnforcementService: MfaEnforcementService,
     private readonly securityConfig: SecurityModuleConfig = readSecurityModuleConfig(),
   ) {}
+
+  async isMfaRequiredForLogin(userId: string): Promise<boolean> {
+    const enrolledMethods = await this.em.find(UserMfaMethod, {
+      userId,
+      isActive: true,
+      deletedAt: null,
+    })
+    if (enrolledMethods.length > 0) return true
+
+    const policy = await this.mfaEnforcementService.getEffectivePolicyForUser(userId)
+    if (!policy?.isEnforced) return false
+
+    const deadline = policy.enforcementDeadline
+    const inGracePeriod = deadline instanceof Date
+      && !Number.isNaN(deadline.getTime())
+      && !isEnforcementDeadlineOverdue(deadline)
+    return !inGracePeriod
+  }
 
   async createChallenge(userId: string): Promise<ChallengeCreationResult> {
     const methods = await this.getActiveMethods(userId)

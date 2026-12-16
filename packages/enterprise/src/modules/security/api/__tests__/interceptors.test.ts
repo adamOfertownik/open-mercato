@@ -7,7 +7,10 @@ type CreateChallengeMock = jest.Mock<
   [string]
 >
 
-function buildContext(createChallenge: CreateChallengeMock) {
+function buildContext(
+  createChallenge: CreateChallengeMock,
+  isMfaRequiredForLogin: jest.Mock<Promise<boolean>, [string]> = jest.fn(async () => true),
+) {
   return {
     userId: '',
     organizationId: '',
@@ -18,6 +21,7 @@ function buildContext(createChallenge: CreateChallengeMock) {
         if (name === 'mfaVerificationService') {
           return {
             createChallenge,
+            isMfaRequiredForLogin,
           }
         }
         throw new Error(`Unknown service: ${name}`)
@@ -92,7 +96,7 @@ describe('security auth/login api interceptor', () => {
     })
   })
 
-  test('fails closed to no-op when challenge creation fails', async () => {
+  test('rejects the login instead of keeping the original token when challenge creation fails', async () => {
     if (!interceptor?.after) throw new Error('Expected security auth/login interceptor')
 
     const createChallenge = jest.fn(async () => {
@@ -100,13 +104,63 @@ describe('security auth/login api interceptor', () => {
     }) as CreateChallengeMock
 
     const fullToken = signJwt({ sub: 'user-1', tenantId: 'tenant-1' })
-    const result = await interceptor.after(
+    await expect(interceptor.after(
       { method: 'POST', url: 'http://localhost/api/auth/login', headers: {} },
       { statusCode: 200, body: { ok: true, token: fullToken }, headers: {} },
       buildContext(createChallenge),
+    )).rejects.toThrow('db unavailable')
+  })
+
+  test('rejects the login when the MFA requirement cannot be determined', async () => {
+    if (!interceptor?.after) throw new Error('Expected security auth/login interceptor')
+
+    const createChallenge = jest.fn() as CreateChallengeMock
+    const isMfaRequiredForLogin = jest.fn(async () => {
+      throw new Error('policy store unavailable')
+    })
+
+    const fullToken = signJwt({ sub: 'user-1', tenantId: 'tenant-1' })
+    await expect(interceptor.after(
+      { method: 'POST', url: 'http://localhost/api/auth/login', headers: {} },
+      { statusCode: 200, body: { ok: true, token: fullToken }, headers: {} },
+      buildContext(createChallenge, isMfaRequiredForLogin),
+    )).rejects.toThrow('policy store unavailable')
+    expect(createChallenge).not.toHaveBeenCalled()
+  })
+
+  test('rejects the login when the MFA verification service cannot be resolved', async () => {
+    if (!interceptor?.after) throw new Error('Expected security auth/login interceptor')
+
+    const fullToken = signJwt({ sub: 'user-1', tenantId: 'tenant-1' })
+    await expect(interceptor.after(
+      { method: 'POST', url: 'http://localhost/api/auth/login', headers: {} },
+      { statusCode: 200, body: { ok: true, token: fullToken }, headers: {} },
+      {
+        container: {
+          resolve() {
+            throw new Error('Unknown service')
+          },
+        },
+      } as unknown as InterceptorContext,
+    )).rejects.toThrow()
+  })
+
+  test('keeps the original session when MFA is not required for the user', async () => {
+    if (!interceptor?.after) throw new Error('Expected security auth/login interceptor')
+
+    const createChallenge = jest.fn() as CreateChallengeMock
+    const isMfaRequiredForLogin = jest.fn(async () => false)
+
+    const fullToken = signJwt({ sub: 'user-1', tenantId: 'tenant-1' })
+    const result = await interceptor.after(
+      { method: 'POST', url: 'http://localhost/api/auth/login', headers: {} },
+      { statusCode: 200, body: { ok: true, token: fullToken }, headers: {} },
+      buildContext(createChallenge, isMfaRequiredForLogin),
     )
 
     expect(result).toEqual({})
+    expect(isMfaRequiredForLogin).toHaveBeenCalledWith('user-1')
+    expect(createChallenge).not.toHaveBeenCalled()
   })
 
   test('skips MFA challenge injection when emergency bypass is enabled', async () => {

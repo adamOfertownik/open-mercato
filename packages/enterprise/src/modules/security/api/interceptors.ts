@@ -12,6 +12,7 @@ type JwtClaims = {
 }
 
 type MfaVerificationServiceLike = {
+  isMfaRequiredForLogin: (userId: string) => Promise<boolean>
   createChallenge: (userId: string) => Promise<{
     challengeId: string
     availableMethods: Array<{ type: string; label: string; icon: string }>
@@ -40,6 +41,7 @@ function resolveMfaVerificationService(container: { resolve: (name: string) => u
       !resolved
       || typeof resolved !== 'object'
       || typeof (resolved as { createChallenge?: unknown }).createChallenge !== 'function'
+      || typeof (resolved as { isMfaRequiredForLogin?: unknown }).isMfaRequiredForLogin !== 'function'
     ) {
       return null
     }
@@ -65,35 +67,38 @@ export const interceptors: ApiInterceptor[] = [
       if (!claims) return {}
 
       const mfaVerificationService = resolveMfaVerificationService(context.container as { resolve: (name: string) => unknown })
-      if (!mfaVerificationService) return {}
+      if (!mfaVerificationService) {
+        throw new Error('[internal] MFA verification service is unavailable')
+      }
 
-      try {
-        const challenge = await mfaVerificationService.createChallenge(claims.sub)
-        const pendingToken = signJwt(
-          {
-            sub: claims.sub,
-            sid: claims.sid ?? undefined,
-            tenantId: claims.tenantId ?? null,
-            orgId: claims.orgId ?? null,
-            email: claims.email ?? null,
-            roles: claims.roles ?? [],
-            mfa_pending: true,
-            mfa_verified: false,
-          },
-          undefined,
-          60 * 10,
-        )
-        return {
-          replace: {
-            ok: true,
-            mfa_required: true,
-            challenge_id: challenge.challengeId,
-            available_methods: challenge.availableMethods,
-            token: pendingToken,
-          },
-        }
-      } catch {
-        return {}
+      // Any failure below must propagate: the interceptor runner then rejects the
+      // login instead of issuing the original, unchallenged session token.
+      const mfaRequired = await mfaVerificationService.isMfaRequiredForLogin(claims.sub)
+      if (!mfaRequired) return {}
+
+      const challenge = await mfaVerificationService.createChallenge(claims.sub)
+      const pendingToken = signJwt(
+        {
+          sub: claims.sub,
+          sid: claims.sid ?? undefined,
+          tenantId: claims.tenantId ?? null,
+          orgId: claims.orgId ?? null,
+          email: claims.email ?? null,
+          roles: claims.roles ?? [],
+          mfa_pending: true,
+          mfa_verified: false,
+        },
+        undefined,
+        60 * 10,
+      )
+      return {
+        replace: {
+          ok: true,
+          mfa_required: true,
+          challenge_id: challenge.challengeId,
+          available_methods: challenge.availableMethods,
+          token: pendingToken,
+        },
       }
     },
   },
