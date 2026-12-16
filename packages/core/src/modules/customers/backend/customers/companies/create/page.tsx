@@ -10,6 +10,7 @@ import { E } from '#generated/entities.ids.generated'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { useOrganizationScopeDetail } from '@open-mercato/shared/lib/frontend/useOrganizationScope'
+import { resolveBackendReturnTo } from '@open-mercato/shared/lib/navigation/returnTo'
 import {
   buildCompanyPayload,
   createCompanyFormFields,
@@ -27,7 +28,7 @@ export default function CreateCompanyPage() {
   const formSchema = React.useMemo(() => createCompanyFormSchema(), [])
   const fields = React.useMemo(() => createCompanyFormFields(t), [t])
   const groups = React.useMemo(() => createCompanyFormGroups(t), [t])
-  const returnTo = searchParams.get('returnTo')
+  const returnTo = resolveBackendReturnTo(searchParams.get('returnTo'), '') || null
 
   return (
     <Page>

@@ -3,6 +3,7 @@ import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { DictionariesManager } from '../../../components/DictionariesManager'
+import { resolveBackendReturnTo } from '@open-mercato/shared/lib/navigation/returnTo'
 
 export default async function DictionariesConfigurationPage({
   searchParams,
@@ -10,8 +11,8 @@ export default async function DictionariesConfigurationPage({
   searchParams?: { returnTo?: string | string[] }
 }) {
   const { translate } = await resolveTranslations()
-  const returnTo = typeof searchParams?.returnTo === 'string' && searchParams.returnTo.trim().length
-    ? searchParams.returnTo.trim()
+  const returnTo = typeof searchParams?.returnTo === 'string'
+    ? resolveBackendReturnTo(searchParams.returnTo.trim(), '') || null
     : null
 
   return (
