@@ -1,4 +1,5 @@
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac, generateKeyPairSync, randomBytes } from 'node:crypto'
+import { isoCBOR } from '@simplewebauthn/server/helpers'
 import { expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
 import { apiRequest, getAuthToken, postForm } from '@open-mercato/core/modules/core/__integration__/helpers/api'
 import { getTokenContext } from '@open-mercato/core/modules/core/__integration__/helpers/generalFixtures'
@@ -220,13 +221,58 @@ export async function enrollOtpEmail(
   }
 }
 
+function buildSoftwarePasskeyRegistration(challenge: string, rpId: string, credentialBytes: Buffer) {
+  const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const jwk = publicKey.export({ format: 'jwk' }) as { x: string; y: string }
+  const cosePublicKey = isoCBOR.encode(new Map<number, number | Uint8Array>([
+    [1, 2],
+    [3, -7],
+    [-1, 1],
+    [-2, new Uint8Array(Buffer.from(jwk.x, 'base64url'))],
+    [-3, new Uint8Array(Buffer.from(jwk.y, 'base64url'))],
+  ]))
+  const clientDataJSON = Buffer.from(JSON.stringify({
+    type: 'webauthn.create',
+    challenge,
+    origin: new URL(BASE_URL).origin,
+    crossOrigin: false,
+  }))
+  const credentialIdLength = Buffer.alloc(2)
+  credentialIdLength.writeUInt16BE(credentialBytes.length)
+  const authData = Buffer.concat([
+    createHash('sha256').update(rpId).digest(),
+    Buffer.from([0x45]),
+    Buffer.alloc(4),
+    Buffer.alloc(16),
+    credentialIdLength,
+    credentialBytes,
+    Buffer.from(cosePublicKey),
+  ])
+  const attestationObject = Buffer.from(isoCBOR.encode(new Map<string, string | Uint8Array | Map<string, string>>([
+    ['fmt', 'none'],
+    ['attStmt', new Map()],
+    ['authData', new Uint8Array(authData)],
+  ])))
+  const credentialId = credentialBytes.toString('base64url')
+  return {
+    id: credentialId,
+    rawId: credentialId,
+    type: 'public-key',
+    clientExtensionResults: {},
+    response: {
+      clientDataJSON: clientDataJSON.toString('base64url'),
+      attestationObject: attestationObject.toString('base64url'),
+    },
+  }
+}
+
 export async function enrollPasskey(
   request: APIRequestContext,
   token: string,
 ): Promise<PasskeyEnrollmentResult> {
   const setup = await fetchJson<{
     setupId: string
-    clientData?: { challenge?: string }
+    clientData?: { challenge?: string; rp?: { id?: string } }
   }>(request, 'POST', '/api/security/mfa/provider/passkey', {
     token,
     data: { label: 'QA Passkey' },
@@ -234,7 +280,9 @@ export async function enrollPasskey(
   expect(setup.status).toBe(200)
   const challenge = setup.body.clientData?.challenge
   expect(typeof challenge).toBe('string')
-  const credentialId = `qa-passkey-${Date.now()}`
+  const rpId = setup.body.clientData?.rp?.id ?? new URL(BASE_URL).hostname
+  const credentialBytes = randomBytes(16)
+  const credentialId = credentialBytes.toString('base64url')
   const confirm = await fetchJson<{ ok: true }>(
     request,
     'PUT',
@@ -244,10 +292,7 @@ export async function enrollPasskey(
       data: {
         setupId: setup.body.setupId,
         payload: {
-          credentialId,
-          publicKey: Buffer.from(`public-key:${credentialId}`).toString('base64url'),
-          challenge,
-          transports: ['internal'],
+          response: buildSoftwarePasskeyRegistration(challenge as string, rpId, credentialBytes),
           label: 'QA Passkey',
         },
       },
