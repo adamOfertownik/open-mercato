@@ -21,7 +21,7 @@ type RedisClient = {
   setex(key: string, ttlSeconds: number, value: string): Promise<unknown>
   del(key: string): Promise<unknown>
   exists(key: string): Promise<number>
-  keys(pattern: string): Promise<string[]>
+  scan(cursor: string, matchToken: 'MATCH', pattern: string, countToken: 'COUNT', count: number): Promise<[string, string[]]>
   smembers(key: string): Promise<string[]>
   pipeline(): RedisPipeline
   quit(): Promise<void>
@@ -63,6 +63,37 @@ return removed
 
 /** Bounds a single script's blocking time on the server, and the request size. */
 const REAP_CHUNK_SIZE = 256
+
+/**
+ * Keyspace walks use cursor-based `SCAN`, never `KEYS`. `KEYS` iterates the
+ * whole database inside one command, so every other client of the shared
+ * Redis (other tenants' cache reads, queues) waits until it finishes. Each
+ * `SCAN` step only visits about this many slots before the server moves on to
+ * other clients, so a walk's stall stays bounded however large the keyspace is.
+ */
+const SCAN_BATCH_SIZE = 250
+
+async function scanKeyBatches(
+  client: RedisClient,
+  pattern: string,
+  onBatch: (keys: string[]) => Promise<void> | void,
+): Promise<void> {
+  let cursor = '0'
+  do {
+    const [nextCursor, batch] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', SCAN_BATCH_SIZE)
+    cursor = String(nextCursor)
+    if (batch.length > 0) await onBatch(batch)
+  } while (cursor !== '0')
+}
+
+async function scanAllKeys(client: RedisClient, pattern: string): Promise<string[]> {
+  // SCAN may return a key more than once across steps.
+  const found = new Set<string>()
+  await scanKeyBatches(client, pattern, (batch) => {
+    for (const key of batch) found.add(key)
+  })
+  return [...found]
+}
 
 /**
  * Redis cache strategy with tag support
@@ -408,20 +439,21 @@ export function createRedisStrategy(redisUrl?: string, options?: { defaultTtl?: 
 
   const clear = async (): Promise<number> => {
     const client = await getRedisClient()
-    
-    // Get all cache keys
-    const cacheKeys = await client.keys(`${keyPrefix}*`)
-    const tagKeys = await client.keys(`${tagPrefix}*`)
 
-    if (cacheKeys.length === 0 && tagKeys.length === 0) return 0
-
-    const pipeline = client.pipeline()
-    for (const key of [...cacheKeys, ...tagKeys]) {
-      pipeline.del(key)
+    const deletedCacheKeys = new Set<string>()
+    const deleteBatch = async (batch: string[]) => {
+      const pipeline = client.pipeline()
+      for (const key of batch) pipeline.del(key)
+      await pipeline.exec()
     }
 
-    await pipeline.exec()
-    return cacheKeys.length
+    await scanKeyBatches(client, `${keyPrefix}*`, async (batch) => {
+      for (const key of batch) deletedCacheKeys.add(key)
+      await deleteBatch(batch)
+    })
+    await scanKeyBatches(client, `${tagPrefix}*`, deleteBatch)
+
+    return deletedCacheKeys.size
   }
 
   const keys = async (pattern?: string): Promise<string[]> => {
@@ -430,20 +462,20 @@ export function createRedisStrategy(redisUrl?: string, options?: { defaultTtl?: 
       ? `${keyPrefix}${pattern}` 
       : `${keyPrefix}*`
     
-    const cacheKeys = await client.keys(searchPattern)
+    const cacheKeys = await scanAllKeys(client, searchPattern)
     
     // Remove prefix from keys
     const result = cacheKeys.map((key: string) => key.substring(keyPrefix.length))
     
     if (!pattern) return result
     
-    // Apply pattern matching (Redis KEYS command uses glob pattern, but we want our pattern)
+    // Apply pattern matching (Redis SCAN MATCH uses glob pattern, but we want our pattern)
     return result.filter((key: string) => matchCacheKeyPattern(key, pattern))
   }
 
   const stats = async (): Promise<{ size: number; expired: number }> => {
     const client = await getRedisClient()
-    const cacheKeys = await client.keys(`${keyPrefix}*`)
+    const cacheKeys = await scanAllKeys(client, `${keyPrefix}*`)
     
     let expired = 0
     for (const cacheKey of cacheKeys) {
@@ -465,7 +497,7 @@ export function createRedisStrategy(redisUrl?: string, options?: { defaultTtl?: 
 
   const cleanup = async (): Promise<number> => {
     const client = await getRedisClient()
-    const cacheKeys = await client.keys(`${keyPrefix}*`)
+    const cacheKeys = await scanAllKeys(client, `${keyPrefix}*`)
     
     let removed = 0
     for (const cacheKey of cacheKeys) {
