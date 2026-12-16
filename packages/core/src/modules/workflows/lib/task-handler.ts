@@ -30,11 +30,17 @@ const logger = createLogger('workflows')
 // Types and Interfaces
 // ============================================================================
 
+export interface UserTaskScope {
+  tenantId: string
+  organizationId: string
+}
+
 export interface CompleteUserTaskOptions {
   taskId: string
   formData: Record<string, any>
   userId: string
   comments?: string
+  scope?: UserTaskScope
 }
 
 export class UserTaskError extends Error {
@@ -72,12 +78,13 @@ export async function completeUserTask(
   container: AwilixContainer,
   options: CompleteUserTaskOptions
 ): Promise<void> {
-  const { taskId, formData, userId, comments } = options
+  const { taskId, formData, userId, comments, scope } = options
 
   // Fetch task
   const task = await em.findOne(UserTask, {
     id: taskId,
     status: { $in: ['PENDING', 'IN_PROGRESS'] },
+    ...scopeFilter(scope),
   })
 
   if (!task) {
@@ -263,16 +270,19 @@ export async function completeUserTask(
  * @param em - Entity manager
  * @param taskId - Task ID to claim
  * @param userId - User claiming the task
+ * @param scope - Caller's tenant and organization; only a task in this scope is claimed
  * @throws UserTaskError if task cannot be claimed
  */
 export async function claimUserTask(
   em: EntityManager,
   taskId: string,
-  userId: string
-): Promise<void> {
+  userId: string,
+  scope?: UserTaskScope
+): Promise<UserTask> {
   const task = await em.findOne(UserTask, {
     id: taskId,
     status: 'PENDING',
+    ...scopeFilter(scope),
   })
 
   if (!task) {
@@ -325,11 +335,24 @@ export async function claimUserTask(
       organizationId: instance.organizationId,
     })
   }
+
+  return task
 }
 
 // ============================================================================
 // Helper Functions
 // ============================================================================
+
+function scopeFilter(scope?: UserTaskScope): Partial<UserTaskScope> {
+  if (!scope) return {}
+  if (!scope.tenantId || !scope.organizationId) {
+    throw new UserTaskError(
+      'Task not found: missing tenant or organization scope',
+      'TASK_NOT_FOUND',
+    )
+  }
+  return { tenantId: scope.tenantId, organizationId: scope.organizationId }
+}
 
 /**
  * Log workflow event to event sourcing table
