@@ -330,12 +330,16 @@ function applyInteractionListFilters(
   baseQuery: any,
   params: {
     tenantId: string
-    organizationIds: string[]
+    organizationIds: string[] | null
     query: z.infer<typeof listSchema>
   },
 ): any {
   let q = baseQuery.where('deleted_at', 'is', null).where('tenant_id', '=', params.tenantId)
-  if (params.organizationIds.length > 0) q = q.where('organization_id', 'in', params.organizationIds)
+  if (params.organizationIds) {
+    q = params.organizationIds.length > 0
+      ? q.where('organization_id', 'in', params.organizationIds)
+      : q.where(sql<boolean>`false`)
+  }
   const { query } = params
   if (query.entityId) q = q.where('entity_id', '=', query.entityId)
   if (query.dealId) q = q.where('deal_id', '=', query.dealId)
@@ -442,12 +446,14 @@ export async function GET(req: Request) {
     }
 
     const scope = await resolveOrganizationScopeForRequest({ container, auth, request: req })
-    const organizationIds = Array.isArray(scope?.filterIds) && scope.filterIds.length > 0
+    const organizationIds: string[] | null = Array.isArray(scope?.filterIds) && scope.filterIds.length > 0
       ? scope.filterIds
       : auth.orgId
         ? [auth.orgId]
-        : []
-    const selectedOrganizationId = scope?.selectedId ?? auth.orgId ?? organizationIds[0] ?? null
+        : Array.isArray(scope?.filterIds)
+          ? []
+          : null
+    const selectedOrganizationId = scope?.selectedId ?? auth.orgId ?? organizationIds?.[0] ?? null
     const em = (container.resolve('em') as EntityManager).fork()
     const db = em.getKysely<any>() as any
 
