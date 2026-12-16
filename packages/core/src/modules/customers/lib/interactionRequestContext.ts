@@ -27,6 +27,14 @@ export function resolveAuthActorId(
   return 'system'
 }
 
+// `filterIds === null` means unrestricted; an empty array means the caller may read no organization.
+export function hasEmptyOrganizationScope(
+  scope: { filterIds: string[] | null } | null | undefined,
+  organizationIds: readonly string[] | null,
+): boolean {
+  return Array.isArray(scope?.filterIds) && Array.isArray(organizationIds) && organizationIds.length === 0
+}
+
 export async function resolveCustomersRequestContext(request: Request): Promise<CustomersRequestContext> {
   const container = await createRequestContainer()
   const auth = await getAuthFromRequest(request)

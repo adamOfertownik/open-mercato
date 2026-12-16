@@ -6,6 +6,7 @@ import { CrudHttpError, isCrudHttpError } from '@open-mercato/shared/lib/crud/er
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
 import { resolveOrganizationScopeForRequest } from '@open-mercato/core/modules/directory/utils/organizationScope'
+import { hasEmptyOrganizationScope } from '../../../lib/interactionRequestContext'
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { applyEmailVisibilityFilter } from '../../../lib/visibilityFilter'
@@ -75,6 +76,9 @@ export async function GET(req: Request) {
       : auth.orgId
         ? [auth.orgId]
         : []
+    if (hasEmptyOrganizationScope(scope, organizationIds)) {
+      return NextResponse.json({ ok: true, result: { call: 0, email: 0, meeting: 0, note: 0, task: 0, total: 0 } })
+    }
     const em = (container.resolve('em') as EntityManager).fork()
     const kysely = em.getKysely<any>()
 

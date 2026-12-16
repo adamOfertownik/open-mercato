@@ -146,7 +146,8 @@ async function mapScopedEntityIds({
   }
   if (ctx.selectedOrganizationId) {
     mapQuery = mapQuery.where(organizationColumn, '=', ctx.selectedOrganizationId)
-  } else if (Array.isArray(ctx.organizationIds) && ctx.organizationIds.length > 0) {
+  } else if (Array.isArray(ctx.organizationIds)) {
+    if (ctx.organizationIds.length === 0) return []
     mapQuery = mapQuery.where(organizationColumn, 'in', ctx.organizationIds)
   }
 

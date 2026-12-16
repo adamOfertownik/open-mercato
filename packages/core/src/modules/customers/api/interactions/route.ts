@@ -15,6 +15,7 @@ import { escapeLikePattern } from '@open-mercato/shared/lib/db/escapeLikePattern
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
 import { resolveOrganizationScopeForRequest } from '@open-mercato/core/modules/directory/utils/organizationScope'
+import { hasEmptyOrganizationScope } from '../../lib/interactionRequestContext'
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { CustomerDeal, CustomerInteraction } from '../../data/entities'
 import { User } from '@open-mercato/core/modules/auth/data/entities'
@@ -447,6 +448,9 @@ export async function GET(req: Request) {
       : auth.orgId
         ? [auth.orgId]
         : []
+    if (hasEmptyOrganizationScope(scope, organizationIds)) {
+      return NextResponse.json({ items: [] })
+    }
     const selectedOrganizationId = scope?.selectedId ?? auth.orgId ?? organizationIds[0] ?? null
     const em = (container.resolve('em') as EntityManager).fork()
     const db = em.getKysely<any>() as any

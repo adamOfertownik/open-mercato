@@ -292,7 +292,8 @@ async function listCanonicalActivities(
   if (!options?.includeDeleted) {
     where.deletedAt = null
   }
-  if (organizationIds && organizationIds.length > 0) {
+  if (organizationIds) {
+    if (organizationIds.length === 0) return { items: [], total: 0, bridgeIds: new Set() }
     where.organizationId = { $in: organizationIds }
   }
   if (query.entityId) where.entity = query.entityId
@@ -363,7 +364,8 @@ async function listLegacyActivities(
   selectedOrganizationId?: string | null,
 ): Promise<{ items: ActivityItem[]; total: number }> {
   const where: Record<string, unknown> = { tenantId }
-  if (organizationIds && organizationIds.length > 0) {
+  if (organizationIds) {
+    if (organizationIds.length === 0) return { items: [], total: 0 }
     where.organizationId = { $in: organizationIds }
   }
   if (query.entityId) where.entity = query.entityId
